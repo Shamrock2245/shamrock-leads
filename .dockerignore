@@ -84,6 +84,7 @@ nginx/
 # Node modules (if any)
 node_modules/
 
-# Test files
-tests/
+# Test files (keep tests/fixtures/ — runtime charge_verbatim.py reads docuseal_charge_capacity.json)
+tests/*
+!tests/fixtures/
 *.test.py

@@ -59,6 +59,8 @@ def test_prefill_values_fills_both_osi_and_palmetto_underwriting_fields():
         "surety_id": "palmetto",
         "state": "SC",
         "county": "Jasper",
+        "state_notary": "SC",
+        "county_notary": "Jasper",
         "defendant_name": "DOE, JOHN",
         "defendant_dob": "1990-04-12",
         "defendant_phone": "8435550111",

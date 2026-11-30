@@ -1925,8 +1925,8 @@ class DocuSealService:
             "county_full": county_full,
             "state": bond_state,
             "State": bond_state,
-            "state_notary": str(bond_data.get("state_notary") or bond_state).strip(),
-            "county_notary": str(bond_data.get("county_notary") or county).strip(),
+            "state_notary": str(bond_data.get("state_notary") or "").strip(),
+            "county_notary": str(bond_data.get("county_notary") or "").strip(),
             "court_type": court_type,
             "CourtType": court_type,
             "charges_summary": charges_summary,
@@ -2335,13 +2335,11 @@ class DocuSealService:
             ),
             "defendant_spouse_employment_address": _text(
                 bond_data.get("defendant_spouse_employment_address"),
-                bond_data.get("defendant_spouse_address"),
-                _person_text(def_, "spouse_employment_address", "spouse_address"),
+                _person_text(def_, "spouse_employment_address"),
             ),
             "spouse_employment_phone_number": _text(
                 bond_data.get("spouse_employment_phone_number"),
-                bond_data.get("defendant_spouse_phone"),
-                _person_text(def_, "spouse_employment_phone", "spouse_phone"),
+                _person_text(def_, "spouse_employment_phone"),
             ),
             "def_current_bail_yes_no": _text(
                 bond_data.get("def_current_bail_yes_no"),
