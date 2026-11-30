@@ -58,7 +58,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
 from core.models import ArrestRecord
-from scrapers.access_strategy import MANATEE_JAIL
+from scrapers.access_strategy import MANATEE_JAIL, fetch_allowlisted
 from scrapers.base_scraper import BaseScraper
 from scrapers.scraper_resilience import EgressBlocked, ParseDriftError
 
@@ -79,7 +79,7 @@ HEADER_ALIASES: Dict[str, Tuple[str, ...]] = {
     "middle": ("middle", "middle name", "mid.", "mid"),
     "charge": ("charge", "charges", "charge description"),
     "arrest_date": ("arrest date", "arrest date/time", "arrested"),
-    "released": ("released", "release date", "release"),
+    "released": ("released", "released date", "release date", "release"),
 }
 REQUIRED_COLUMNS = ("booking", "last", "first", "charge", "arrest_date", "released")
 
@@ -357,6 +357,22 @@ def parse_roster_page(payload: Dict[str, Any], *, page_no: int = 1) -> List[Dict
             "mugshot_url": urljoin(BASE_URL + "/", img) if img else "",
         })
     return out
+
+
+def fetch_booking_detail(booking, strategy, env, relay_get, page_fetch) -> str:
+    """Fetch one booking detail page when the chosen strategy is the Mac relay.
+
+    The URL is ``/bookings/<booking id>`` and must match the roster id shape.
+    A rejected id does not call the relay.
+    """
+    target = f"{BOOKINGS_URL}/{booking}"
+    status, body = fetch_allowlisted(
+        MANATEE_JAIL, target, strategy,
+        env=env, relay_get=relay_get, page_fetch=page_fetch,
+    )
+    if status != 200:
+        raise RuntimeError("detail fetch failed")
+    return body
 
 
 def build_records(rows: List[Dict[str, Any]]) -> List[ArrestRecord]:

@@ -33,7 +33,7 @@ ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scrapers.access_strategy import RELAY_TOKEN_ENV, relay_target  # noqa: E402
+from scrapers.access_strategy import RELAY_TOKEN_ENV, relay_fetch_url  # noqa: E402
 
 MAX_BODY = 2_000_000
 CF_WAIT_S = 25.0
@@ -42,7 +42,27 @@ _CHALLENGE_TITLES = ("just a moment", "attention required")
 # Exception text is not logged. Playwright and Chromium messages can carry a
 # page snippet, a local path, or other personal data. The class name is enough.
 _DETAIL_CODE = "omitted"
+_MIN_FETCH_INTERVAL_S = 0.4
+_pace_lock = threading.Lock()
+_last_fetch_at = 0.0
 Fetch = Callable[[str], Tuple[int, str]]
+
+
+def _pace_relay() -> None:
+    """At least 0.4s between /fetch calls. A lower env value is raised to 0.4."""
+    global _last_fetch_at
+    raw = os.getenv("SHAMROCK_MAC_RELAY_MIN_INTERVAL", "")
+    try:
+        interval = float(raw) if raw else _MIN_FETCH_INTERVAL_S
+    except ValueError:
+        interval = _MIN_FETCH_INTERVAL_S
+    if interval < _MIN_FETCH_INTERVAL_S:
+        interval = _MIN_FETCH_INTERVAL_S
+    with _pace_lock:
+        wait = interval - (time.monotonic() - _last_fetch_at)
+        if wait > 0:
+            time.sleep(wait)
+        _last_fetch_at = time.monotonic()
 
 
 def authorized(presented: str, expected: str) -> bool:
@@ -51,9 +71,11 @@ def authorized(presented: str, expected: str) -> bool:
     return hmac.compare_digest(presented, expected)
 
 
-def read_allowlisted(county: str, state: str, fetch: Fetch) -> Tuple[int, str]:
-    """Fetch the allowlisted page, or (404, '') when the county is not one of the two."""
-    target = relay_target(county, state)
+def read_allowlisted(
+    county: str, state: str, fetch: Fetch, requested_url: str = "",
+) -> Tuple[int, str]:
+    """Fetch the listing, or an anchored detail URL, else ``(404, '')``."""
+    target = relay_fetch_url(county, state, requested_url)
     if not target:
         return 404, ""
     return fetch(target)
@@ -102,7 +124,7 @@ def _allowlisted_county(county: str, state: str) -> str:
     """Canonical allowlisted county, or ``unknown`` so the raw query is not logged."""
     name = " ".join(str(county or "").split())
     state_code = " ".join(str(state or "").split()).upper()
-    if relay_target(name, state_code):
+    if relay_fetch_url(name, state_code):
         return name
     return "unknown"
 
@@ -312,11 +334,16 @@ def make_handler(expected_token: str, fetch: Fetch):
             if not authorized(presented, expected_token):
                 self._send(401, {"error": "unauthorized"})
                 return
-            qs = parse_qs(parsed.query)
+            qs = parse_qs(parsed.query, keep_blank_values=True)
+            if set(qs) - {"county", "state", "url"}:
+                self._send(404, {"error": "county_not_allowlisted"})
+                return
             county = (qs.get("county") or [""])[0]
             state = (qs.get("state") or [""])[0]
+            requested = (qs.get("url") or [""])[0]
             try:
-                status, body = read_allowlisted(county, state, fetch)
+                _pace_relay()
+                status, body = read_allowlisted(county, state, fetch, requested)
             except Exception as exc:
                 log_fetch_failed(county, state, exc, expected_token)
                 self._send(502, {"error": "fetch_failed", "error_type": type(exc).__name__})

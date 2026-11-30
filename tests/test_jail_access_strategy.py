@@ -259,6 +259,80 @@ def test_sarasota_listing_person_id_is_not_a_booking_number():
     assert "1000000001" not in " ".join(verdict.reasons)
 
 
+def test_relay_detail_urls_are_anchored():
+    from scrapers.access_strategy import (
+        MANATEE_JAIL,
+        MAC_RELAY,
+        FAIL_CLOSED,
+        canonical_relay_url,
+        fetch_allowlisted,
+        relay_fetch_url,
+    )
+    from scrapers.counties.manatee import fetch_booking_detail
+    from scrapers.counties.sarasota import fetch_detail_html
+
+    listing_m = "https://manatee-sheriff.revize.com/bookings"
+    listing_s = "https://cms.revize.com/revize/apps/sarasota/"
+    ok_s = listing_s + "viewInmate.php?id=1000000001"
+    ok_m = listing_m + "/2026012345"
+    assert canonical_relay_url(listing_m) == listing_m
+    assert canonical_relay_url(listing_s) == listing_s
+    assert canonical_relay_url(ok_s) == ok_s
+    assert canonical_relay_url(ok_m) == ok_m
+    rejected = [
+        ok_s + "&x=1",
+        ok_s.replace("id=1000000001", "id=12abc"),
+        ok_s + "#frag",
+        "http://cms.revize.com/revize/apps/sarasota/viewInmate.php?id=1000000001",
+        "https://evil.example/revize/apps/sarasota/viewInmate.php?id=1000000001",
+        listing_s + "viewInmate.php?id=1&id=2",
+        listing_s + "../viewInmate.php?id=1",
+        ok_m + "?x=1",
+        listing_m + "/../secret",
+        listing_m + "/nodigits",
+        "https://user:pw@manatee-sheriff.revize.com/bookings/2026012345",
+        "https://manatee-sheriff.revize.com/bookings/%2e%2e/secret",
+    ]
+    assert all(canonical_relay_url(url) is None for url in rejected)
+    assert relay_fetch_url("Manatee", "FL", ok_s) is None
+    assert relay_fetch_url("Sarasota", "FL", ok_m) is None
+    assert relay_fetch_url("Sarasota", "FL") == listing_s
+
+    seen = []
+
+    def relay_get(url, token, county, state, target):
+        seen.append(target)
+        return 200, "<html>ok</html>"
+
+    def page_fetch(*_a):
+        raise AssertionError("page fetch")
+
+    env = {RELAY_URL_ENV: "http://127.0.0.1:9", RELAY_TOKEN_ENV: "tok", SOLVER_ENV: ""}
+    body = fetch_detail_html("1000000001", MAC_RELAY, env, relay_get, page_fetch)
+    assert body == "<html>ok</html>"
+    assert seen == [ok_s]
+    seen.clear()
+    assert fetch_booking_detail("2026012345", MAC_RELAY, env, relay_get, page_fetch) == "<html>ok</html>"
+    assert seen == [ok_m]
+    seen.clear()
+    try:
+        fetch_booking_detail("nodigits", MAC_RELAY, env, relay_get, page_fetch)
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised and seen == []
+    try:
+        fetch_detail_html("12abc", MAC_RELAY, env, relay_get, page_fetch)
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised and seen == []
+    status, text = fetch_allowlisted(
+        MANATEE_JAIL, ok_m, FAIL_CLOSED, env=env, relay_get=relay_get, page_fetch=page_fetch,
+    )
+    assert (status, text) == (0, "") and seen == []
+
+
 def test_mac_relay_allowlist_rejects_other_counties():
     import importlib.util
     from pathlib import Path
