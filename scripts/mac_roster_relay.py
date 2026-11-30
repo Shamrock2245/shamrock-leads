@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import math
 import os
 import queue
 import sys
@@ -49,14 +50,14 @@ Fetch = Callable[[str], Tuple[int, str]]
 
 
 def _pace_relay() -> None:
-    """At least 0.4s between /fetch calls. A lower env value is raised to 0.4."""
+    """At least 0.4s between /fetch calls. A lower or non-finite env value is 0.4."""
     global _last_fetch_at
     raw = os.getenv("SHAMROCK_MAC_RELAY_MIN_INTERVAL", "")
     try:
         interval = float(raw) if raw else _MIN_FETCH_INTERVAL_S
     except ValueError:
         interval = _MIN_FETCH_INTERVAL_S
-    if interval < _MIN_FETCH_INTERVAL_S:
+    if not math.isfinite(interval) or interval < _MIN_FETCH_INTERVAL_S:
         interval = _MIN_FETCH_INTERVAL_S
     with _pace_lock:
         wait = interval - (time.monotonic() - _last_fetch_at)

@@ -392,6 +392,38 @@ def _load_relay():
     return relay
 
 
+def test_non_finite_relay_interval_stays_at_least_0_4(monkeypatch):
+    relay = _load_relay()
+    clock = {"t": 1_000.0}
+    slept = []
+
+    def monotonic():
+        return clock["t"]
+
+    def sleep(seconds):
+        slept.append(seconds)
+        clock["t"] += seconds
+
+    monkeypatch.setattr(relay.time, "monotonic", monotonic)
+    monkeypatch.setattr(relay.time, "sleep", sleep)
+
+    def two_calls(raw):
+        slept.clear()
+        relay._last_fetch_at = 0.0
+        if raw is None:
+            monkeypatch.delenv("SHAMROCK_MAC_RELAY_MIN_INTERVAL", raising=False)
+        else:
+            monkeypatch.setenv("SHAMROCK_MAC_RELAY_MIN_INTERVAL", raw)
+        relay._pace_relay()
+        relay._pace_relay()
+        return list(slept)
+
+    for raw in ("nan", "NaN", "inf", "Infinity", "+inf", "-inf", "1e309", "nope", "0", "0.1"):
+        assert two_calls(raw) == [0.4], raw
+    assert two_calls("1.5") == [1.5]
+    assert two_calls(None) == [0.4]
+
+
 def test_headed_browser_returns_200_after_the_challenge_clears():
     relay = _load_relay()
     page = _Titles(["Just a moment...", "Manatee Sheriff Search"], "<html>booking table</html>", status=403)
