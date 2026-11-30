@@ -70,6 +70,44 @@ class AgentIndemnitorInput(BaseModel):
     state: Optional[str] = "FL"
     zip: Optional[str] = None
     relationship: Optional[str] = Field(None, description="Relationship to defendant (e.g. Mother, Spouse)")
+    alternate_phone: Optional[str] = None
+    employer: Optional[str] = None
+    employer_phone: Optional[str] = None
+    employer_address: Optional[str] = None
+    marital_status: Optional[str] = None
+    spouse_name: Optional[str] = None
+    spouse_phone: Optional[str] = None
+    spouse_dob: Optional[str] = None
+    spouse_email: Optional[str] = None
+    spouse_employer: Optional[str] = None
+    spouse_employer_address: Optional[str] = None
+    home_ownership: Optional[str] = None
+    mortgage_co: Optional[str] = None
+    mortgage_amount: Optional[str] = None
+    vehicle_year: Optional[str] = None
+    vehicle_make: Optional[str] = None
+    vehicle_model: Optional[str] = None
+    vehicle_color: Optional[str] = None
+    parents_names: Optional[str] = None
+    spouse_parents_address: Optional[str] = None
+    reference_1_name: Optional[str] = None
+    reference_1_phone: Optional[str] = None
+    reference_1_relation: Optional[str] = None
+    reference_1_address: Optional[str] = None
+    reference_2_name: Optional[str] = None
+    reference_2_phone: Optional[str] = None
+    reference_2_relation: Optional[str] = None
+    reference_2_address: Optional[str] = None
+    reference_3_name: Optional[str] = None
+    reference_3_phone: Optional[str] = None
+    reference_3_relation: Optional[str] = None
+    reference_3_address: Optional[str] = None
+
+
+class AgentCoIndemnitorInput(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
 
 
 class AgentDefendantInput(BaseModel):
@@ -93,6 +131,7 @@ class AgentStagePacketRequest(BaseModel):
         description="Official county jail booking URL containing defendant & bond details",
     )
     indemnitor: AgentIndemnitorInput = Field(default_factory=AgentIndemnitorInput)
+    coindemnitor: Optional[AgentCoIndemnitorInput] = None
     defendant: AgentDefendantInput = Field(default_factory=AgentDefendantInput)
     id_image_base64: Optional[str] = Field(
         None,
@@ -261,6 +300,8 @@ def _packet_doc_from_intake(intake: dict, surety: Optional[str], now: datetime) 
         "indemnitor_name": intake.get("indemnitor_name"),
         "indemnitor_email": intake.get("indemnitor_email"),
         "indemnitor_phone": intake.get("indemnitor_phone"),
+        "indemnitor": intake.get("indemnitor") or {},
+        "coindemnitor": intake.get("coindemnitor") or {},
         "created_at": now,
         "updated_at": now,
         "delivered_via": None,
@@ -683,8 +724,49 @@ async def stage_packet_for_staff(request: Request, body: AgentStagePacketRequest
             "state": ind_state,
             "zip": ind_zip,
             "relationship": ind_rel,
+            "alternate_phone": _first_non_empty(ind_in.alternate_phone),
+            "employer": _first_non_empty(ind_in.employer),
+            "employer_phone": _first_non_empty(ind_in.employer_phone),
+            "employer_address": _first_non_empty(ind_in.employer_address),
+            "marital_status": _first_non_empty(ind_in.marital_status),
+            "spouse_name": _first_non_empty(ind_in.spouse_name),
+            "spouse_phone": _first_non_empty(ind_in.spouse_phone),
+            "spouse_dob": _first_non_empty(ind_in.spouse_dob),
+            "spouse_email": _first_non_empty(ind_in.spouse_email),
+            "spouse_employer": _first_non_empty(ind_in.spouse_employer),
+            "spouse_employer_address": _first_non_empty(ind_in.spouse_employer_address),
+            "home_ownership": _first_non_empty(ind_in.home_ownership),
+            "mortgage_co": _first_non_empty(ind_in.mortgage_co),
+            "mortgage_amount": _first_non_empty(ind_in.mortgage_amount),
+            "vehicle_year": _first_non_empty(ind_in.vehicle_year),
+            "vehicle_make": _first_non_empty(ind_in.vehicle_make),
+            "vehicle_model": _first_non_empty(ind_in.vehicle_model),
+            "vehicle_color": _first_non_empty(ind_in.vehicle_color),
+            "parents_names": _first_non_empty(ind_in.parents_names),
+            "spouse_parents_address": _first_non_empty(ind_in.spouse_parents_address),
+            "reference_1_name": _first_non_empty(ind_in.reference_1_name),
+            "reference_1_phone": _first_non_empty(ind_in.reference_1_phone),
+            "reference_1_relation": _first_non_empty(ind_in.reference_1_relation),
+            "reference_1_address": _first_non_empty(ind_in.reference_1_address),
+            "reference_2_name": _first_non_empty(ind_in.reference_2_name),
+            "reference_2_phone": _first_non_empty(ind_in.reference_2_phone),
+            "reference_2_relation": _first_non_empty(ind_in.reference_2_relation),
+            "reference_2_address": _first_non_empty(ind_in.reference_2_address),
+            "reference_3_name": _first_non_empty(ind_in.reference_3_name),
+            "reference_3_phone": _first_non_empty(ind_in.reference_3_phone),
+            "reference_3_relation": _first_non_empty(ind_in.reference_3_relation),
+            "reference_3_address": _first_non_empty(ind_in.reference_3_address),
             "idUploaded": bool(body.id_image_base64),
         },
+        "coindemnitor": (
+            {
+                "name": _first_non_empty(body.coindemnitor.full_name),
+                "phone": _first_non_empty(body.coindemnitor.phone),
+                "email": _first_non_empty(body.coindemnitor.email),
+            }
+            if body.coindemnitor and (body.coindemnitor.full_name or body.coindemnitor.email or body.coindemnitor.phone)
+            else {}
+        ),
         "id_ocr": id_ocr or None,
         "notes": _first_non_empty(body.notes),
         "created_at": now,

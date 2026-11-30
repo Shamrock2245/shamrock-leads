@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-11-30 (Full OSI & Palmetto underwriting hydration across voice, chat, and iMessage agents)
+
+### Fixed
+- **Voice paperwork creation (`/api/paperwork/shannon/email`) preserves all OSI & Palmetto underwriting fields and enriches live arrest facts.** `dashboard/routers/paperwork.py` previously dropped most fields collected by `save_paperwork_answers` when creating DocuSeal packets. It now preserves and persists full indemnitor, spouse, employment, housing/mortgage, vehicle, parents, references 1–3 (structured or free-text), co-indemnitor, and defendant details, auto-selects Palmetto for non-FL Palmetto states (SC/NC/TN/TX/CT/LA/MS), and enriches unambiguous live MongoDB `arrests` rows when booking facts are missing.
+- **Palmetto DocuSeal prefill covers all Template 5/6/7 fields.** `dashboard/services/docuseal_service.py::prefill_values_from_bond` now maps `reference_3_*`, `indemnitor_spouse_dob`, `indemnitor_spouse_email`, `indemnitor_parents_names`, `indemnitor_spouse_parents_address`, `defendant_spouse_employment_address`, `spouse_employment_phone_number`, `defendant_out_on_bail_now`/`defendant_other_surety`, `state_notary`/`county_notary`, and dynamic non-FL `state`/`State`.
+- **iMessage AI agent and chat-agent staging support full OSI & Palmetto fields.** `dashboard/routers/agent_brain.py` uses canonical office phone `(239) 332-2245`, DocuSeal-only copy, and extracts full underwriting fields; `dashboard/routers/agent_packet.py` accepts OSI/Palmetto underwriting & co-indemnitor fields.
+
+### Tests
+- `tests/test_surety_agent_paperwork_e2e.py` verifies OSI & Palmetto prefill parity, full voice underwriting hydration + automatic non-FL Palmetto routing, Google Drive `Completed Bonds/{OSI|PALMETTO}/` archival routing, and iMessage agent compliance copy.
+
 ## [Unreleased] — 2026-11-24 (Live MongoDB inmate & release-guidance lookup for ElevenLabs voice agents)
 
 ### Added

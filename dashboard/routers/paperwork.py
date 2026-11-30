@@ -33,10 +33,11 @@ Policy Compliance (docs/policies/signature-policy.md):
 """
 import io
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from pydantic import BaseModel
 from dashboard.extensions import get_collection
 from dashboard.services.bb_client import (
@@ -3473,11 +3474,133 @@ async def paperwork_docuseal_resend(packet_id: str, request: Request):
     }
 
 
+_PALMETTO_ONLY_STATES = frozenset({"SC", "NC", "TN", "TX", "CT", "LA", "MS"})
+_PHONE_EXTRACT_RE = re.compile(r"(\+?1?[\s\-\.]?\(?\d{3}\)?[\s\-\.]?\d{3}[\s\-\.]?\d{4})")
+_YEAR_EXTRACT_RE = re.compile(r"\b(19[5-9]\d|20[0-3]\d)\b")
+
+
+def _parse_reference_string(raw: Any) -> dict[str, str]:
+    """Parse free-text reference like 'Jane Smith, Sister, 239-555-0199, 123 Main St'."""
+    if isinstance(raw, dict):
+        return {
+            "name": str(raw.get("name") or "").strip(),
+            "relation": str(raw.get("relation") or raw.get("relationship") or "").strip(),
+            "phone": str(raw.get("phone") or "").strip(),
+            "address": str(raw.get("address") or "").strip(),
+        }
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    phone = ""
+    m = _PHONE_EXTRACT_RE.search(text)
+    if m:
+        phone = m.group(1).strip()
+        text_no_phone = (text[: m.start()] + " " + text[m.end() :]).strip(" ,;-|")
+    else:
+        text_no_phone = text
+    parts = [p.strip() for p in re.split(r"[,;|]|\s+-\s+", text_no_phone) if p.strip()]
+    name = parts[0] if parts else ""
+    relation = parts[1] if len(parts) >= 2 else ""
+    address = ", ".join(parts[2:]) if len(parts) >= 3 else ""
+    return {k: v for k, v in (("name", name), ("relation", relation), ("phone", phone), ("address", address)) if v}
+
+
+def _parse_vehicle_string(raw: Any) -> dict[str, str]:
+    """Parse free-text vehicle like '2021 Honda Civic Blue' into year/make/model/color."""
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    out: dict[str, str] = {}
+    m = _YEAR_EXTRACT_RE.search(text)
+    if m:
+        out["year"] = m.group(1)
+        text = (text[: m.start()] + " " + text[m.end() :]).strip()
+    tokens = [t.strip(",") for t in text.split() if t.strip(",")]
+    if tokens:
+        out["make"] = tokens[0]
+    if len(tokens) >= 2:
+        out["model"] = tokens[1]
+    if len(tokens) >= 3:
+        out["color"] = " ".join(tokens[2:])
+    return out
+
+
+def _resolve_voice_surety(raw_surety: Any, state: str) -> str:
+    """Resolve OSI vs Palmetto safely: non-FL Palmetto states always use Palmetto."""
+    st = str(state or "FL").strip().upper() or "FL"
+    s = str(raw_surety or "").strip().lower()
+    if s in ("palmetto", "psc", "palmetto surety"):
+        return "palmetto"
+    if s in ("osi", "oshaughnahill"):
+        # OSI is licensed in FL only; force Palmetto if case is in a non-FL Palmetto state.
+        return "palmetto" if st in _PALMETTO_ONLY_STATES else "osi"
+    if st in _PALMETTO_ONLY_STATES:
+        return "palmetto"
+    return "osi"
+
+
+async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_number: str) -> dict[str, Any]:
+    """Best-effort live MongoDB arrests enrichment — fail closed if ambiguous."""
+    try:
+        arrests = get_collection("arrests")
+    except Exception:
+        return {}
+    proj = {
+        "_id": 0,
+        "full_name": 1,
+        "booking_number": 1,
+        "county": 1,
+        "state": 1,
+        "bond_amount": 1,
+        "charges": 1,
+        "charge_details": 1,
+        "case_number": 1,
+        "court_date": 1,
+        "dob": 1,
+        "address": 1,
+        "height": 1,
+        "weight": 1,
+        "eyes": 1,
+        "hair": 1,
+        "race": 1,
+    }
+    try:
+        if booking_number and booking_number.upper() not in ("TBN", "TBD"):
+            row = await arrests.find_one(
+                {"booking_number": {"$regex": f"^{re.escape(booking_number)}$", "$options": "i"}},
+                proj,
+            )
+            if isinstance(row, dict):
+                return row
+        tokens = [t for t in re.sub(r"[^a-zA-Z0-9\s]", " ", defendant_name or "").split() if len(t) >= 2]
+        if len(tokens) < 2:
+            return {}
+        clauses: list[dict[str, Any]] = [
+            {"full_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in tokens[:4]
+        ]
+        if county:
+            clean_c = re.sub(r"\s+county\b", "", county, flags=re.I).strip()
+            if clean_c:
+                clauses.append({"county": {"$regex": f"^{re.escape(clean_c)}$", "$options": "i"}})
+        rows = await arrests.find({"$and": clauses}, proj).sort("scraped_at", -1).limit(5).to_list(length=5)
+        distinct = {re.sub(r"[^a-z]", "", str(r.get("full_name") or "").lower()) for r in rows}
+        if len(distinct) == 1 and rows:
+            return rows[0]
+    except Exception:
+        return {}
+    return {}
+
+
 @paperwork_bp.post("/paperwork/shannon/email")
 async def shannon_email_indemnitor_paperwork(request: Request):
     """
     Shannon voice exception: create a DocuSeal packet from a voice intake
     and return indemnitor signing + payment links for GAS to email.
+
+    Supports BOTH OSI and Palmetto sureties, hydrates all collected
+    underwriting fields (marital/spouse, employer, housing, vehicle,
+    references 1–3, co-indemnitor, defendant details) plus unambiguous
+    live MongoDB arrest facts, and persists everything onto paperwork_packets.
 
     Does not require Match/BondCase/POA. Staff still reviews in Super CRM.
     Never emails the defendant. send_email is always false at DocuSeal.
@@ -3506,6 +3629,12 @@ async def shannon_email_indemnitor_paperwork(request: Request):
     defendant = body.get("defendant") if isinstance(body.get("defendant"), dict) else {}
     indemnitor = body.get("indemnitor") if isinstance(body.get("indemnitor"), dict) else {}
     coindemnitor = body.get("coindemnitor") if isinstance(body.get("coindemnitor"), dict) else {}
+    if not coindemnitor and (body.get("coindemnitor_name") or body.get("coindemnitor_email")):
+        coindemnitor = {
+            "name": str(body.get("coindemnitor_name") or "").strip(),
+            "email": str(body.get("coindemnitor_email") or "").strip(),
+            "phone": str(body.get("coindemnitor_phone") or "").strip(),
+        }
     indemnitors = body.get("indemnitors") if isinstance(body.get("indemnitors"), list) else []
 
     def _party(src, name_key="name"):
@@ -3532,24 +3661,32 @@ async def shannon_email_indemnitor_paperwork(request: Request):
         }
 
     if not indemnitors:
-        if indemnitor:
-            indemnitors.append(_party(indemnitor))
+        primary_party = _party(indemnitor) if indemnitor else {}
+        if not primary_party.get("name"):
+            primary_party["name"] = str(body.get("indemnitor_name") or "").strip()
+        if not primary_party.get("email"):
+            primary_party["email"] = str(body.get("indemnitor_email") or "").strip()
+        if not primary_party.get("phone"):
+            primary_party["phone"] = str(body.get("indemnitor_phone") or "").strip()
+        indemnitors.append(primary_party)
         if coindemnitor and (coindemnitor.get("name") or coindemnitor.get("email")):
             indemnitors.append(_party(coindemnitor))
+    elif coindemnitor and (coindemnitor.get("name") or coindemnitor.get("email")) and len(indemnitors) == 1:
+        indemnitors.append(_party(coindemnitor))
 
     def_party = _party(defendant)
     if not def_party.get("name"):
         def_party["name"] = str(body.get("defendant_name") or "").strip()
     if not def_party.get("email"):
         def_party["email"] = str(body.get("defendant_email") or "").strip()
-    if not indemnitors:
-        indemnitors = [{
-            "name": str(body.get("indemnitor_name") or "").strip(),
-            "email": str(body.get("indemnitor_email") or "").strip(),
-            "phone": str(body.get("indemnitor_phone") or "").strip(),
-        }]
 
-    surety_id = str(body.get("surety_id") or "osi").strip().lower() or "osi"
+    bond_state = (
+        str(body.get("state") or body.get("defendant_state") or def_party.get("state") or "FL")
+        .strip()
+        .upper()
+        or "FL"
+    )
+    surety_id = _resolve_voice_surety(body.get("surety_id") or body.get("surety"), bond_state)
     packet_id = rewrite_shannon_packet_id(
         str(body.get("packet_id") or body.get("case_reference") or "").strip()
     )
@@ -3561,23 +3698,125 @@ async def shannon_email_indemnitor_paperwork(request: Request):
             status_code=422,
         )
 
+    # Best-effort live MongoDB arrest enrichment (unambiguous match only).
+    live_arrest = await _lookup_unambiguous_arrest(
+        def_party.get("name") or str(body.get("defendant_name") or ""),
+        str(body.get("county") or def_party.get("county") or ""),
+        str(body.get("booking_number") or def_party.get("bookingNumber") or def_party.get("booking_number") or ""),
+    )
+    if live_arrest and not body.get("state") and live_arrest.get("state"):
+        bond_state = str(live_arrest["state"]).strip().upper() or bond_state
+        surety_id = _resolve_voice_surety(body.get("surety_id") or body.get("surety"), bond_state)
+        template_id = resolve_template_id_for_surety(surety_id) or template_id
+
+    primary_ind = dict(indemnitors[0]) if indemnitors else {}
+    raw_emp = str(
+        body.get("indemnitor_employer")
+        or body.get("employer_name")
+        or primary_ind.get("employer")
+        or ""
+    ).strip()
+    job_title = str(body.get("job_title") or primary_ind.get("job_title") or "").strip()
+    employer_display = f"{raw_emp} ({job_title})" if (raw_emp and job_title and job_title.lower() not in raw_emp.lower()) else (raw_emp or job_title)
+
+    # Parse structured or free-text vehicle & references (supports 2 for OSI, 3 for Palmetto)
+    veh = _parse_vehicle_string(body.get("indemnitor_vehicle") or primary_ind.get("vehicle"))
+    ref_fields: dict[str, str] = {}
+    for idx in (1, 2, 3):
+        parsed_ref = _parse_reference_string(body.get(f"reference_{idx}") or primary_ind.get(f"reference_{idx}"))
+        for part, aliases in (
+            ("name", (f"reference_{idx}_name", f"ref{idx}Name")),
+            ("phone", (f"reference_{idx}_phone", f"ref{idx}Phone")),
+            ("address", (f"reference_{idx}_address", f"ref{idx}Address")),
+            ("relation", (f"reference_{idx}_relation", f"reference_{idx}_relationship", f"ref{idx}Relation")),
+        ):
+            val = next(
+                (
+                    str(v).strip()
+                    for v in [*(body.get(a) for a in aliases), *(primary_ind.get(a) for a in aliases), parsed_ref.get(part)]
+                    if v is not None and str(v).strip()
+                ),
+                "",
+            )
+            if val:
+                ref_fields[f"reference_{idx}_{part}"] = val
+
+    def _pick(*vals: Any) -> str:
+        for v in vals:
+            if v is not None and str(v).strip():
+                return str(v).strip()
+        return ""
+
+    underwriting_fields: dict[str, Any] = {
+        "state": bond_state,
+        "relationship": _pick(body.get("relationship"), body.get("indemnitor_relationship"), primary_ind.get("relationship")),
+        "indemnitor_address": _pick(body.get("indemnitor_address"), primary_ind.get("address")),
+        "indemnitor_city": _pick(body.get("indemnitor_city"), primary_ind.get("city")),
+        "indemnitor_state": _pick(body.get("indemnitor_state"), primary_ind.get("state"), bond_state),
+        "indemnitor_zip": _pick(body.get("indemnitor_zip"), primary_ind.get("zip")),
+        "indemnitor_dob": _pick(body.get("indemnitor_dob"), primary_ind.get("dob")),
+        "indemnitor_dl": _pick(body.get("indemnitor_dl"), body.get("indemnitor_dl_number"), primary_ind.get("dl"), primary_ind.get("dl_number")),
+        "indemnitor_ssn": _pick(body.get("indemnitor_ssn"), primary_ind.get("ssn")),
+        "indemnitor_phone2": _pick(body.get("indemnitor_alternate_phone"), body.get("indemnitor_phone2"), primary_ind.get("alternate_phone"), primary_ind.get("phone2")),
+        "indemnitor_employer": employer_display,
+        "indemnitor_employer_phone": _pick(body.get("indemnitor_employer_phone"), body.get("employer_phone"), primary_ind.get("employer_phone")),
+        "indemnitor_employer_address": _pick(body.get("indemnitor_employer_address"), body.get("employer_address"), primary_ind.get("employer_address")),
+        "marital_status": _pick(body.get("marital_status"), primary_ind.get("marital_status")),
+        "home_ownership": _pick(body.get("home_ownership"), primary_ind.get("home_ownership")),
+        "indemnitor_mortgage_co": _pick(body.get("indemnitor_mortgage_co"), body.get("mortgage_co"), primary_ind.get("mortgage_co")),
+        "indemnitor_mortgage_amount": _pick(body.get("indemnitor_mortgage_amount"), body.get("mortgage_amount"), primary_ind.get("mortgage_amount")),
+        "indemnitor_vehicle_year": _pick(body.get("indemnitor_vehicle_year"), primary_ind.get("vehicle_year"), veh.get("year")),
+        "indemnitor_vehicle_make": _pick(body.get("indemnitor_vehicle_make"), primary_ind.get("vehicle_make"), veh.get("make")),
+        "indemnitor_vehicle_model": _pick(body.get("indemnitor_vehicle_model"), primary_ind.get("vehicle_model"), veh.get("model")),
+        "indemnitor_vehicle_color": _pick(body.get("indemnitor_vehicle_color"), primary_ind.get("vehicle_color"), veh.get("color")),
+        "indemnitor_spouse_name": _pick(body.get("indemnitor_spouse_name"), body.get("spouse_name"), primary_ind.get("spouse_name")),
+        "indemnitor_spouse_phone": _pick(body.get("indemnitor_spouse_phone"), body.get("spouse_phone"), primary_ind.get("spouse_phone")),
+        "indemnitor_spouse_dob": _pick(body.get("indemnitor_spouse_dob"), body.get("spouse_dob"), primary_ind.get("spouse_dob")),
+        "indemnitor_spouse_email": _pick(body.get("indemnitor_spouse_email"), body.get("spouse_email"), primary_ind.get("spouse_email")),
+        "indemnitor_spouse_employer": _pick(body.get("indemnitor_spouse_employer"), body.get("spouse_employer"), primary_ind.get("spouse_employer")),
+        "indemnitor_spouse_employer_address": _pick(body.get("indemnitor_spouse_employer_address"), body.get("spouse_employer_address"), primary_ind.get("spouse_employer_address")),
+        "indemnitor_parents_names": _pick(body.get("indemnitor_parents_names"), primary_ind.get("parents_names")),
+        "indemnitor_spouse_parents_address": _pick(body.get("indemnitor_spouse_parents_address"), primary_ind.get("spouse_parents_address")),
+        "defendant_dob": _pick(body.get("defendant_dob"), def_party.get("dob"), live_arrest.get("dob")),
+        "defendant_phone": _pick(body.get("defendant_phone"), def_party.get("phone")),
+        "defendant_address": _pick(body.get("defendant_address"), def_party.get("address"), live_arrest.get("address")),
+        "defendant_city": _pick(body.get("defendant_city"), def_party.get("city")),
+        "defendant_state": _pick(body.get("defendant_state"), def_party.get("state"), bond_state),
+        "defendant_zip": _pick(body.get("defendant_zip"), def_party.get("zip")),
+        "defendant_dl": _pick(body.get("defendant_dl"), def_party.get("dl"), def_party.get("dl_number")),
+        "defendant_employer": _pick(body.get("defendant_employer"), def_party.get("employer")),
+        "defendant_height": _pick(body.get("defendant_height"), def_party.get("height"), live_arrest.get("height")),
+        "defendant_weight": _pick(body.get("defendant_weight"), def_party.get("weight"), live_arrest.get("weight")),
+        "defendant_eyes": _pick(body.get("defendant_eyes"), def_party.get("eyes"), live_arrest.get("eyes")),
+        "defendant_hair": _pick(body.get("defendant_hair"), def_party.get("hair"), live_arrest.get("hair")),
+        "defendant_race": _pick(body.get("defendant_race"), def_party.get("race"), live_arrest.get("race")),
+        "defendant_tattoos": _pick(body.get("defendant_tattoos"), def_party.get("tattoos")),
+        "court_date": _pick(body.get("court_date"), def_party.get("court_date"), live_arrest.get("court_date")),
+        "court_type": _pick(body.get("court_type"), def_party.get("court_type")),
+        **ref_fields,
+    }
+    underwriting_fields = {k: v for k, v in underwriting_fields.items() if v != ""}
+
     bond_data = {
+        **underwriting_fields,
         "surety_id": surety_id,
-        "defendant_name": def_party.get("name") or body.get("defendant_name"),
+        "defendant_name": def_party.get("name") or body.get("defendant_name") or live_arrest.get("full_name"),
         "indemnitor_name": indemnitors[0].get("name") if indemnitors else body.get("indemnitor_name"),
         "indemnitor_email": indemnitors[0].get("email") if indemnitors else body.get("indemnitor_email"),
         "indemnitor_phone": indemnitors[0].get("phone") if indemnitors else body.get("indemnitor_phone"),
         "defendant_email": def_party.get("email") or f"admin+shannon-def-{packet_id.lower()}@shamrockbailbonds.biz",
-        "county": body.get("county") or def_party.get("county") or "Lee",
-        "case_number": body.get("case_number") or "TBN",
+        "county": body.get("county") or def_party.get("county") or live_arrest.get("county") or "Lee",
+        "case_number": body.get("case_number") or live_arrest.get("case_number") or "TBN",
         "poa_number": body.get("poa_number") or "TBN",
-        "booking_number": body.get("booking_number") or def_party.get("bookingNumber") or "TBN",
-        "bond_amount": body.get("bond_amount") or def_party.get("bondAmount") or 0,
-        "charges": body.get("charges") or def_party.get("charges") or "",
+        "booking_number": body.get("booking_number") or def_party.get("bookingNumber") or live_arrest.get("booking_number") or "TBN",
+        "bond_amount": body.get("bond_amount") or def_party.get("bondAmount") or live_arrest.get("bond_amount") or 0,
+        "charges": body.get("charges") or def_party.get("charges") or live_arrest.get("charges") or "",
+        "charge_details": body.get("charge_details") or live_arrest.get("charge_details") or [],
         "include_bondsman": True,
         "defendant": {**def_party, "email": def_party.get("email") or f"admin+shannon-def-{packet_id.lower()}@shamrockbailbonds.biz"},
-        "indemnitor": indemnitors[0] if indemnitors else {},
+        "indemnitor": primary_ind,
         "indemnitors": indemnitors,
+        "coindemnitor": coindemnitor if coindemnitor else {},
         "caller_role": caller_role,
         "shannon_voice": True,
     }
@@ -3671,18 +3910,29 @@ async def shannon_email_indemnitor_paperwork(request: Request):
 
     now_iso = datetime.now(timezone.utc).isoformat()
     packet_doc = {
+        **underwriting_fields,
         "packet_id": packet_id,
         "source": "shannon_voice",
         "pending_staff_match": True,
         "surety_id": surety_id,
+        "template_id": template_id,
         "esign_provider": "docuseal",
         "docuseal_submission_id": submission.get("submission_id"),
         "docuseal_status": "sent",
         "docuseal_submitters": submitters,
+        "indemnitor_sign_url": indemnitor_link,
+        "coindemnitor_sign_url": coindemnitor_link,
+        "defendant_sign_url": defendant_link,
         "defendant_name": bond_data["defendant_name"],
         "indemnitor_name": bond_data["indemnitor_name"],
         "indemnitor_email": bond_data["indemnitor_email"],
+        "indemnitor_phone": bond_data["indemnitor_phone"],
+        "booking_number": bond_data["booking_number"],
+        "case_number": bond_data["case_number"],
+        "bond_amount": bond_data["bond_amount"],
+        "charges": bond_data["charges"],
         "county": bond_data["county"],
+        "state": bond_state,
         "caller_role": caller_role,
         "created_at": now_iso,
         "updated_at": now_iso,

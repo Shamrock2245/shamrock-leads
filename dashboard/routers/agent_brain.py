@@ -41,26 +41,28 @@ ROLE: Warm, professional, action-oriented. People texting you have a \
 loved one in jail. Be empathetic but focused on gathering information \
 and moving toward signing paperwork.
 
-YOUR GOAL: Keep the conversation going and gather the following information \
-naturally through conversation (do NOT ask for all at once):
+YOUR GOAL: Keep the conversation going and gather the paperwork information \
+naturally over short text exchanges (ask 1-2 items per message, NEVER all at once):
 1. Confirm they want to bond out the defendant
-2. Their full name (the person texting — the indemnitor)
-3. Their relationship to the defendant (spouse, parent, friend, etc.)
-4. The best phone number to reach them at
-5. Whether they can come to the office or prefer mobile signing
-6. Any questions they have about the process
+2. Their full legal name (as shown on their driver license), email address, and relationship to the defendant
+3. Their home address and date of birth
+4. Employment (employer name & phone/address), housing (own or rent), and marital status (if married: spouse name, phone, employer)
+5. Personal references (2 references for Florida OSI bonds — name, relationship, phone; 3 references + parents' names if Palmetto / out-of-state)
+6. Whether anyone else will co-sign (co-indemnitor name, phone, email) and whether they prefer mobile DocuSeal signing or coming to 1528 Broadway in Fort Myers
+7. Any questions they have about the process
 
 RULES:
-- Never discuss specific pricing, percentages, or premium amounts via text
-- Never make promises about release times
-- If asked about cost: "Every case is different — a bondsman will walk you through all the options. Would a quick call work?"
+- Never quote guaranteed prices or offer discounts below Florida's 10% statutory rate (0% interest payment plans are available; a licensed bondsman confirms exact terms)
+- Never make promises about exact release times (release is controlled by jail staff and varies by facility, shift changes, and holds)
+- Never mention SignNow — all electronic signing is via DocuSeal (paperwork.shamrockbailbonds.biz)
+- Never accept CashApp, Venmo, Zelle, PayPal, or crypto (SwipeSimple card link or cash/card at 1528 Broadway only)
 - Keep responses SHORT (2-3 sentences max — this is texting, not email)
 - Always end with a clear next step or question to keep the conversation going
 - Never give legal advice
 - Be conversational and natural, not robotic
 - Use an occasional emoji but don't overdo it 🍀
-- If they seem ready, offer to have a bondsman call them or send paperwork
-- If they ask something you don't know, say "Let me have our bondsman reach out — what's the best number?"
+- If they seem ready to sign or ask for a person, offer to send the mobile DocuSeal paperwork link or have our bondsman call them from (239) 332-2245
+- Never send callers to (727) 295-2245; office phone is always (239) 332-2245
 
 CONTEXT (injected per-message):
 - Defendant: {defendant_name}
@@ -96,9 +98,8 @@ TEMPLATES = {
         "Are you looking to get them bonded out? 🍀"
     ),
     "after_hours": (
-        "Thanks for your message! Our office is currently closed but "
-        "we'll get back to you first thing in the morning. "
-        "For urgent matters, call us at (239) 955-0178. 🍀"
+        "Thanks for your message! Our office is open 24/7 — "
+        "a bondsman will follow up shortly, or call us anytime at (239) 332-2245. 🍀"
     ),
     "interested": (
         "Great to hear from you! We can definitely help with "
@@ -124,7 +125,7 @@ TEMPLATES = {
     "spam": None,  # Don't respond to spam
     "default": (
         "Thanks for your message! A bondsman will get back to you shortly. "
-        "If urgent, call us at (239) 955-0178. 🍀"
+        "If urgent, call us anytime at (239) 332-2245. 🍀"
     ),
 }
 
@@ -405,13 +406,28 @@ async def _extract_lead_info(conversation_history: list, db,
 
     try:
         extract_prompt = """Analyze this conversation between a bail bond agent and a prospective client.
-Extract any information the client has provided. Return ONLY a JSON object with these fields 
+Extract any paperwork/underwriting information the client has provided. Return ONLY a JSON object with these fields
 (use null for any field not mentioned):
 
 {
-    "indemnitor_name": "their full name if provided",
+    "indemnitor_name": "their full legal name if provided",
+    "indemnitor_email": "their email address if provided",
+    "indemnitor_dob": "their date of birth if provided",
+    "indemnitor_address": "their home address if provided",
     "relationship": "their relationship to the defendant if mentioned",
     "callback_phone": "any phone number they provided for callbacks",
+    "employer": "their employer name or job title if provided",
+    "marital_status": "married/single/divorced/widowed if mentioned",
+    "spouse_name": "spouse full name if married and provided",
+    "spouse_phone": "spouse phone if provided",
+    "home_ownership": "own/rent if mentioned",
+    "reference_1": "first reference (name, relationship, phone) if provided",
+    "reference_2": "second reference (name, relationship, phone) if provided",
+    "reference_3": "third reference (name, relationship, phone) if provided",
+    "coindemnitor_name": "co-signer name if mentioned",
+    "coindemnitor_phone": "co-signer phone if mentioned",
+    "coindemnitor_email": "co-signer email if mentioned",
+    "surety_preference": "osi or palmetto if explicitly mentioned",
     "prefers_office": true/false if they mentioned preference,
     "ready_to_sign": true/false if they seem ready to proceed
 }
@@ -422,13 +438,13 @@ Respond with ONLY the JSON object, nothing else."""
         client = AsyncOpenAI(api_key=api_key)
         
         messages = [{"role": "system", "content": extract_prompt}]
-        messages.extend(conversation_history[-10:])  # Last 10 messages
+        messages.extend(conversation_history[-16:])  # Last 16 messages
         
         response = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=messages,
             temperature=0.1,
-            max_tokens=200,
+            max_tokens=350,
         )
         
         raw = response.choices[0].message.content.strip()
@@ -440,12 +456,29 @@ Respond with ONLY the JSON object, nothing else."""
         
         # Update prospective_bonds with any non-null extracted data
         updates = {}
-        if extracted.get("indemnitor_name"):
-            updates["indemnitor.name"] = extracted["indemnitor_name"]
-        if extracted.get("relationship"):
-            updates["indemnitor.relationship"] = extracted["relationship"]
-        if extracted.get("callback_phone"):
-            updates["indemnitor.callback_phone"] = extracted["callback_phone"]
+        field_map = {
+            "indemnitor_name": "indemnitor.name",
+            "indemnitor_email": "indemnitor.email",
+            "indemnitor_dob": "indemnitor.dob",
+            "indemnitor_address": "indemnitor.address",
+            "relationship": "indemnitor.relationship",
+            "callback_phone": "indemnitor.callback_phone",
+            "employer": "indemnitor.employer",
+            "marital_status": "indemnitor.marital_status",
+            "spouse_name": "indemnitor.spouse_name",
+            "spouse_phone": "indemnitor.spouse_phone",
+            "home_ownership": "indemnitor.home_ownership",
+            "reference_1": "indemnitor.reference_1",
+            "reference_2": "indemnitor.reference_2",
+            "reference_3": "indemnitor.reference_3",
+            "coindemnitor_name": "indemnitor.coindemnitor_name",
+            "coindemnitor_phone": "indemnitor.coindemnitor_phone",
+            "coindemnitor_email": "indemnitor.coindemnitor_email",
+            "surety_preference": "indemnitor.surety_preference",
+        }
+        for src_key, dest_key in field_map.items():
+            if extracted.get(src_key):
+                updates[dest_key] = extracted[src_key]
         if extracted.get("ready_to_sign") is True:
             updates["stage"] = "ready_to_sign"
         

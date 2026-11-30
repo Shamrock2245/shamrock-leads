@@ -1899,6 +1899,17 @@ class DocuSealService:
         # One stored method, or None. None leaves every payment box blank.
         collateral_pay = payment_source(bond_data)
 
+        bond_state = (
+            str(
+                bond_data.get("state")
+                or bond_data.get("defendant_state")
+                or def_.get("state")
+                or "FL"
+            )
+            .strip()
+            .upper()
+            or "FL"
+        )
         # Keys intentionally duplicated for OSI/Palmetto template naming variance
         values: Dict[str, Any] = {
             **row_fields,
@@ -1912,8 +1923,10 @@ class DocuSealService:
             "county": county,
             "County": county,
             "county_full": county_full,
-            "state": "FL",
-            "State": "FL",
+            "state": bond_state,
+            "State": bond_state,
+            "state_notary": str(bond_data.get("state_notary") or bond_state).strip(),
+            "county_notary": str(bond_data.get("county_notary") or county).strip(),
             "court_type": court_type,
             "CourtType": court_type,
             "charges_summary": charges_summary,
@@ -2213,6 +2226,12 @@ class DocuSealService:
             "indemnitor_spouse_name": _text(
                 bond_data.get("indemnitor_spouse_name"), _person_text(ind, "spouse_name")
             ),
+            "indemnitor_spouse_dob": _text(
+                bond_data.get("indemnitor_spouse_dob"), _person_text(ind, "spouse_dob")
+            ),
+            "indemnitor_spouse_email": _text(
+                bond_data.get("indemnitor_spouse_email"), _person_text(ind, "spouse_email")
+            ),
             "indemnitor_spouse_dl": _text(
                 bond_data.get("indemnitor_spouse_dl"), _person_text(ind, "spouse_dl")
             ),
@@ -2231,6 +2250,14 @@ class DocuSealService:
             ),
             "indemnitor_spouse_work_phone": _text(
                 bond_data.get("indemnitor_spouse_work_phone"), _person_text(ind, "spouse_work_phone")
+            ),
+            "indemnitor_parents_names": _text(
+                bond_data.get("indemnitor_parents_names"),
+                _person_text(ind, "parents_names", "indemnitor_parents_names"),
+            ),
+            "indemnitor_spouse_parents_address": _text(
+                bond_data.get("indemnitor_spouse_parents_address"),
+                _person_text(ind, "spouse_parents_address", "indemnitor_spouse_parents_address"),
             ),
             "reference_1_name": _text(
                 bond_data.get("reference_1_name"), _person_text(ind, "ref1Name", "reference_1_name")
@@ -2257,6 +2284,19 @@ class DocuSealService:
             "reference_2_relation": _text(
                 bond_data.get("reference_2_relation"),
                 _person_text(ind, "ref2Relation", "reference_2_relation"),
+            ),
+            "reference_3_name": _text(
+                bond_data.get("reference_3_name"), _person_text(ind, "ref3Name", "reference_3_name")
+            ),
+            "reference_3_phone": _text(
+                bond_data.get("reference_3_phone"), _person_text(ind, "ref3Phone", "reference_3_phone")
+            ),
+            "reference_3_address": _text(
+                bond_data.get("reference_3_address"), _person_text(ind, "ref3Address", "reference_3_address")
+            ),
+            "reference_3_relation": _text(
+                bond_data.get("reference_3_relation"),
+                _person_text(ind, "ref3Relation", "reference_3_relation"),
             ),
             "def_parent_name": _text(bond_data.get("def_parent_name"), _person_text(def_, "parent_name")),
             "def_parent_phone": _text(bond_data.get("def_parent_phone"), _person_text(def_, "parent_phone")),
@@ -2292,6 +2332,36 @@ class DocuSealService:
             ),
             "defendant_spouse_employer": _text(
                 bond_data.get("defendant_spouse_employer"), _person_text(def_, "spouse_employer")
+            ),
+            "defendant_spouse_employment_address": _text(
+                bond_data.get("defendant_spouse_employment_address"),
+                bond_data.get("defendant_spouse_address"),
+                _person_text(def_, "spouse_employment_address", "spouse_address"),
+            ),
+            "spouse_employment_phone_number": _text(
+                bond_data.get("spouse_employment_phone_number"),
+                bond_data.get("defendant_spouse_phone"),
+                _person_text(def_, "spouse_employment_phone", "spouse_phone"),
+            ),
+            "def_current_bail_yes_no": _text(
+                bond_data.get("def_current_bail_yes_no"),
+                bond_data.get("defendant_out_on_bail_now"),
+                _person_text(def_, "current_bail_yes_no", "out_on_bail_now"),
+            ),
+            "def_current_bail_surety": _text(
+                bond_data.get("def_current_bail_surety"),
+                bond_data.get("defendant_other_surety"),
+                _person_text(def_, "current_bail_surety", "other_surety"),
+            ),
+            "defendant_out_on_bail_now": _text(
+                bond_data.get("defendant_out_on_bail_now"),
+                bond_data.get("def_current_bail_yes_no"),
+                _person_text(def_, "out_on_bail_now", "current_bail_yes_no"),
+            ),
+            "defendant_other_surety": _text(
+                bond_data.get("defendant_other_surety"),
+                bond_data.get("def_current_bail_surety"),
+                _person_text(def_, "other_surety", "current_bail_surety"),
             ),
             "def_best_friend_name": _text(
                 bond_data.get("def_best_friend_name"), _person_text(def_, "best_friend_name")
