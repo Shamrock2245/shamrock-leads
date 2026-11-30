@@ -16,6 +16,10 @@
 
 ---
 
+## Mac relay detail URLs and Manatee Released Date (2026-11-30)
+
+The Manatee roster header `Released Date` maps to the released column. The Mac relay may fetch the two listing pages plus a Sarasota `viewInmate.php?id=` page whose id is digits only, and a Manatee `/bookings/<booking id>` page in the scraper's booking-id shape. Other hosts, paths, query parameters, and traversals are rejected. Detail fetches use the relay only when that is the strategy already chosen. Manatee and Sarasota stay `fail_closed`. Sarasota stays keyed on the Court Case Number.
+
 ## Sarasota detail-page case-number key (2026-11-20)
 
 Owner ruling, relayed by Chief of Staff on 2026-11-20: Sarasota records are keyed on the Court Case Number published in the desktop charge table, exactly as printed except end whitespace. The 12-digit Booking Number and the `viewInmate` person PIN are not keys. One detail page produces one record per distinct case number. Each charge row on that case stays its own charge. Booking numbers and intake timestamps stay as lists on the record when a case spans more than one booking. A row with no case number is skipped. Sarasota stays `fail_closed` and `SOURCE_CONTRACT_VALIDATED=False`, so `scrape()` still emits nothing. The 2026-11-13 fetch order is unchanged. Notes: `docs/recon/FL_SARASOTA_DETAIL_RECON_2026-11-18.md`.

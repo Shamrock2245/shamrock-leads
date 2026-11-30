@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-11-30 (Mac relay detail pages and Manatee Released Date)
+
+### Fixed
+- **Manatee roster header `Released Date`.** `map_headers` now treats `released date` as the released column, after the same case and whitespace normalization as the other aliases. An unknown header still fails closed.
+- **Mac relay `/fetch` may request two detail URLs.** Sarasota is only `https://cms.revize.com/revize/apps/sarasota/viewInmate.php?id=` plus digits. Manatee is only `https://manatee-sheriff.revize.com/bookings/` plus the booking-id shape the scraper already uses. Another host, path, extra query parameter, fragment, or `..` is rejected. Token auth, the redacted stderr line, and at least 0.4 seconds between fetches stay. `NaN`, `Infinity`, and any other non-finite `SHAMROCK_MAC_RELAY_MIN_INTERVAL` use 0.4 seconds. When the chosen strategy is the Mac relay, the Sarasota detail walk and the Manatee detail fetch use that URL. Both counties stay `fail_closed`. Sarasota stays keyed on the Court Case Number.
+
+### Tests
+- `tests/test_fl_manatee_released_status.py` and `tests/test_jail_access_strategy.py` (already on the CI list).
+
 ## [Unreleased] — 2026-11-30 (Full OSI & Palmetto underwriting hydration across voice, chat, and iMessage agents)
 
 ### Fixed

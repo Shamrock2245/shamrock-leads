@@ -20,8 +20,10 @@ Order for Manatee jail and Sarasota jail, once a later PR allows a fetch:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +41,21 @@ CHALLENGE_ORDER = (MAC_RELAY, STEALTH_SOLVER, FAIL_CLOSED)
 MANATEE_BOOKINGS_URL = "https://manatee-sheriff.revize.com/bookings"
 SARASOTA_LISTING_URL = "https://cms.revize.com/revize/apps/sarasota/"
 
-# The Mac relay may fetch only these two pages. It is not an open proxy.
+# The Mac relay may fetch only these two listing pages, plus the detail
+# URLs anchored below. It is not an open proxy.
 RELAY_ALLOWLIST: Dict[Tuple[str, str], str] = {
     ("Manatee", "FL"): MANATEE_BOOKINGS_URL,
     ("Sarasota", "FL"): SARASOTA_LISTING_URL,
 }
+# Same shape as scrapers.counties.manatee._BOOKING_RE (a digit, 4-20 of
+# letters, digits, or hyphens). The relay does not import that module.
+_MANATEE_BOOKING_ID = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9-]{3,19}$")
+_SARASOTA_DETAIL = re.compile(
+    r"^https://cms\.revize\.com/revize/apps/sarasota/viewInmate\.php\?id=([0-9]+)$"
+)
+_MANATEE_DETAIL = re.compile(
+    r"^https://manatee-sheriff\.revize\.com/bookings/([A-Za-z0-9-]+)$"
+)
 
 _CHALLENGE_MARKERS = (
     "cf-mitigated",
@@ -194,7 +206,87 @@ def run_access(
 
 
 def relay_target(county: str, state: str) -> Optional[str]:
-    """The only URL the Mac relay may fetch for this county, or None."""
+    """The listing URL the Mac relay may fetch for this county, or None."""
     name = " ".join(str(county or "").split())
     st = " ".join(str(state or "").split()).upper()
     return RELAY_ALLOWLIST.get((name, st))
+
+
+def canonical_relay_url(raw: str) -> Optional[str]:
+    """Return ``raw`` when it is a listing or an anchored detail URL.
+
+    Anything else is rejected: another host, another path, an extra query
+    parameter, a fragment, a userinfo, a non-443 port, percent-encoding, or
+    ``..``. Sarasota detail ids are digits only. A Manatee detail id must
+    match the scraper's booking-id shape.
+    """
+    text = str(raw or "").strip()
+    if not text or text != raw:
+        return None
+    if any(mark in text for mark in ("%", "..", "\\", "@", "#", " ", "\t", "\r", "\n")):
+        return None
+    if text in (MANATEE_BOOKINGS_URL, SARASOTA_LISTING_URL):
+        return text
+    parts = urlsplit(text)
+    if parts.scheme != "https" or parts.username or parts.password or parts.fragment:
+        return None
+    if parts.port not in (None, 443) or parts.netloc != (parts.hostname or ""):
+        return None
+    sarasota = _SARASOTA_DETAIL.fullmatch(text)
+    if sarasota and parts.hostname == "cms.revize.com":
+        return text
+    manatee = _MANATEE_DETAIL.fullmatch(text)
+    if manatee and parts.hostname == "manatee-sheriff.revize.com":
+        if _MANATEE_BOOKING_ID.fullmatch(manatee.group(1)):
+            return text
+    return None
+
+
+def relay_fetch_url(county: str, state: str, requested: str = "") -> Optional[str]:
+    """Listing for this county, or ``requested`` when it is that county's detail URL."""
+    listing = relay_target(county, state)
+    if not listing:
+        return None
+    if not str(requested or "").strip():
+        return listing
+    canon = canonical_relay_url(requested)
+    if canon is None:
+        return None
+    listing_host = urlsplit(listing).hostname
+    if urlsplit(canon).hostname != listing_host:
+        return None
+    if listing == SARASOTA_LISTING_URL and "/revize/apps/sarasota/" not in urlsplit(canon).path and canon != listing:
+        return None
+    return canon
+
+
+def fetch_allowlisted(
+    plan: AccessPlan,
+    target_url: str,
+    strategy: str,
+    *,
+    env: Mapping[str, str],
+    relay_get: RelayGet,
+    page_fetch: StealthFetch,
+) -> Tuple[int, str]:
+    """Fetch one allowlisted URL with the strategy already chosen for this run.
+
+    ``MAC_RELAY`` calls ``relay_get`` with that exact URL. Any other strategy
+    does not use the relay. A URL outside the allowlist returns ``(404, "")``
+    and calls neither fetcher.
+    """
+    canon = relay_fetch_url(plan.county, plan.state, target_url)
+    if canon is None:
+        return 404, ""
+    if strategy == MAC_RELAY:
+        url = str(env.get(RELAY_URL_ENV) or "").strip()
+        token = str(env.get(RELAY_TOKEN_ENV) or "").strip()
+        if not url or not token:
+            return 0, ""
+        return relay_get(url, token, plan.county, plan.state, canon)
+    if strategy == STEALTH_SOLVER:
+        key = str(env.get(SOLVER_ENV) or "").strip()
+        if not key or not plan.allow_solver:
+            return 0, ""
+        return page_fetch(canon, key)
+    return 0, ""

@@ -12,8 +12,9 @@ from datetime import date
 from typing import Callable, Dict, List, Tuple
 
 from core.models import ArrestRecord
-from scrapers.access_strategy import SARASOTA_JAIL
+from scrapers.access_strategy import SARASOTA_JAIL, fetch_allowlisted
 from scrapers.counties.sarasota_contract import (
+    LISTING_URL,
     MAX_DETAILS_PER_RUN,
     REQUEST_PAUSE_S,
     walk_detail_pages,
@@ -21,6 +22,24 @@ from scrapers.counties.sarasota_contract import (
 from scrapers.jailtracker_base import JailTrackerBaseScraper
 
 logger = logging.getLogger(__name__)
+
+
+def fetch_detail_html(pin, strategy, env, relay_get, page_fetch) -> str:
+    """Fetch one detail page with the strategy chosen for this run.
+
+    The relay is used only when ``strategy`` is the Mac relay. The URL is the
+    digits-only ``viewInmate.php?id=`` page. Any other id is refused.
+    """
+    if not str(pin).isdigit():
+        raise RuntimeError("detail id rejected")
+    target = f"{LISTING_URL}viewInmate.php?id={pin}"
+    status, body = fetch_allowlisted(
+        SARASOTA_JAIL, target, strategy,
+        env=env, relay_get=relay_get, page_fetch=page_fetch,
+    )
+    if status != 200:
+        raise RuntimeError("detail fetch failed")
+    return body
 
 
 class SarasotaCountyScraper(JailTrackerBaseScraper):
@@ -57,6 +76,12 @@ class SarasotaCountyScraper(JailTrackerBaseScraper):
             "Sarasota FL fails closed: %s", self.SOURCE_CONTRACT_REASON
         )
         return []
+
+    def detail_fetcher(self, strategy, env, relay_get, page_fetch):
+        """Detail walk callback. ``scrape()`` does not call this."""
+        def fetch_detail(pin: str) -> str:
+            return fetch_detail_html(pin, strategy, env, relay_get, page_fetch)
+        return fetch_detail
 
     def build_records(
         self,
