@@ -36,7 +36,7 @@ patchright>=1.64.2  # Charleston SC, stealth_utils (also run: patchright install
 playwright>=1.48.0  # stock Chromium on the Leads Ops relay (Charlotte, Manatee, Pinellas); run: python -m playwright install chromium
 # CAPTCHA OCR stack (see scrapers/captcha_ocr.py)
 # Core (light, always install):
-ddddocr>=1.4.0      # Captcha-specialized local OCR (JailTracker, etc.)
+ddddocr>=1.6.1      # Captcha-specialized local OCR (JailTracker, etc.)
 Pillow>=13.0.0      # Preprocess variants for captcha_ocr
 # System: install tesseract-ocr binary (Dockerfile + brew) — used via CLI, no Python pkg
 # Optional heavy engines (do NOT add to slim Docker image unless volume allows):
