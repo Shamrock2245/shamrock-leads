@@ -9,7 +9,7 @@ APScheduler>=3.11.3
 # Google Sheets (optional legacy writer) + Gmail/Calendar API
 gspread>=6.2.1
 google-auth>=2.25.0
-google-auth-oauthlib>=0.8.0
+google-auth-oauthlib>=1.5.0
 google-api-python-client>=2.201.0
 
 # AI / Scoring (future)

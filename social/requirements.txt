@@ -21,7 +21,7 @@ Pillow>=13.0.0
 # Gmail scanning (Grok email harvesting)
 google-api-python-client>=2.201.0
 google-auth>=2.25.0
-google-auth-oauthlib>=0.8.0
+google-auth-oauthlib>=1.5.0
 
 # Env loading
 python-dotenv>=1.0.0
