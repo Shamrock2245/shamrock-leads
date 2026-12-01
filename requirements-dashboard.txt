@@ -4,7 +4,7 @@
 # Full stack lives in requirements.txt for the shamrock-leads scraper image.
 
 # Core
-requests>=2.31.0
+requests>=2.34.2
 pymongo[srv]>=4.6.0
 python-dotenv>=1.0.0
 
