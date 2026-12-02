@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-02 (Sarasota div Date of Birth)
+
+### Fixed
+- **Sarasota detail pages read Date of Birth from the live panel.** `scrapers/counties/sarasota_contract.py` reads `Date of Birth` from `div.col-sm-5.text-right` and the next `div.col-sm-7` inside `section.container div.panel div.row`, after the colon and extra whitespace are removed. The table-row label still works and wins when both are present. A blank or missing label stays empty. The listing-label date is not used. Sarasota stays `fail_closed`.
+
+### Tests
+- `tests/test_sarasota_detail_contract.py` (already on the CI list) covers the div layout, a blank value, a missing label, and the table-row path.
+
 ## [Unreleased] — 2026-12-02 (Manatee In Custody Hold)
 
 ### Fixed

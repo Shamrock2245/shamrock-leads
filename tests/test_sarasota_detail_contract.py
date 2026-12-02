@@ -71,6 +71,73 @@ def _page(rows, *, pin=PIN, stacked=None, dob="02/02/2000"):
     )
 
 
+def _live_div_page(*, dob="03/04/1991", include_label=True, case="2024 CF 000111 NC"):
+    """Personal-info panel shaped like the live detail page, plus the desktop table."""
+    label = "Date of Birth :"
+    dob_row = ""
+    if include_label:
+        dob_row = (
+            '<div class="row">'
+            f'<div class="col-sm-5 text-right">{label}</div>'
+            f'<div class="col-sm-7">{dob}</div>'
+            "</div>"
+        )
+    return (
+        '<section class="container">'
+        '<h1 class="page-title">TESTER, ALEX QUINN</h1>'
+        '<div class="panel">'
+        '<h2 class="subheader text-center">Personal Information</h2>'
+        '<div class="row"><div class="col-sm-8">'
+        '<div class="row">'
+        '<div class="col-sm-5 text-right">PIN:</div>'
+        f'<div class="col-sm-7">{PIN}</div>'
+        "</div>"
+        f"{dob_row}"
+        '<div class="row">'
+        '<div class="col-sm-5 text-right">Race:</div>'
+        '<div class="col-sm-7">W</div>'
+        "</div>"
+        "</div></div></div>"
+        "<table id='data-table'><tr>"
+        "<th>Booking Number</th><th>Offense Description</th><th>Counts</th>"
+        "<th>Arraign Date</th><th>Bond Amount</th><th>Bond Type</th>"
+        "<th>Intake Date/Time</th><th>Court Case Number</th>"
+        "<th>Release Date/Time</th><th>Hold</th>"
+        "</tr><tr>"
+        "<td>202500001111</td><td>BATTERY</td><td>1</td>"
+        "<td>01/15/2025</td><td>No Bond Available</td><td></td>"
+        f"<td>{INTAKE}</td><td>{case}</td><td></td><td>N</td>"
+        "</tr></table></section>"
+    )
+
+
+def test_div_layout_date_of_birth_is_read_and_blank_stays_empty():
+    """The live panel label is a source. A blank or missing label stays empty."""
+    records, _stats = parse_detail_page(
+        _live_div_page(dob="  03/04/1991  "), pin=PIN, label=LABEL, on_roster=True,
+    )
+    assert len(records) == 1
+    assert records[0].DOB == "03/04/1991"
+    assert records[0].Case_Number == "2024 CF 000111 NC"
+    assert "02/02/2000" not in records[0].Full_Name
+
+    blank, _stats = parse_detail_page(
+        _live_div_page(dob="   "), pin=PIN, label=LABEL, on_roster=True,
+    )
+    assert blank[0].DOB == ""
+
+    missing, _stats = parse_detail_page(
+        _live_div_page(include_label=False), pin=PIN, label=LABEL, on_roster=True,
+    )
+    assert missing[0].DOB == ""
+
+    both = _live_div_page(dob="03/04/1991") + (
+        "<table id='personal'><tr><th>Date of Birth</th><td>01/02/1980</td></tr></table>"
+    )
+    table_wins, _stats = parse_detail_page(both, pin=PIN, label=LABEL, on_roster=True)
+    assert table_wins[0].DOB == "01/02/1980"
+
+
 def test_published_date_of_birth_is_stored_and_blank_or_missing_stays_empty():
     """The detail label is the only DOB source. The listing date is not used."""
     present = _page(

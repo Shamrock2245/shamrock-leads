@@ -161,6 +161,30 @@ def _normalize_dob(text: str) -> str:
     return text
 
 
+def _person_label(text: str) -> str:
+    """Lowercase a personal-info label with the colon and extra whitespace gone."""
+    return " ".join((text or "").split()).rstrip(":").strip().lower()
+
+
+def _div_date_of_birth(soup: BeautifulSoup) -> Optional[str]:
+    """Date of Birth from ``div.col-sm-5`` / ``div.col-sm-7``, or None if unlabeled.
+
+    The live detail page puts the label in ``section.container div.panel div.row``.
+    A present label with a blank value is ``""``. Nothing is inferred.
+    """
+    for label_node in soup.select(
+        "section.container div.panel div.row div.col-sm-5.text-right"
+    ):
+        if _person_label(label_node.get_text(" ", strip=True)) != "date of birth":
+            continue
+        value_node = label_node.find_next_sibling("div")
+        classes = value_node.get("class") or [] if value_node is not None else []
+        if value_node is None or "col-sm-7" not in classes:
+            return ""
+        return _normalize_dob(value_node.get_text(" ", strip=True))
+    return None
+
+
 def _personal_fields(soup: BeautifulSoup) -> Dict[str, str]:
     found: Dict[str, str] = {}
     for tr in soup.find_all("tr"):
@@ -169,7 +193,7 @@ def _personal_fields(soup: BeautifulSoup) -> Dict[str, str]:
         cells = tr.find_all(["th", "td"], recursive=False)
         if len(cells) < 2:
             continue
-        label = cells[0].get_text(" ", strip=True).rstrip(":").strip().lower()
+        label = _person_label(cells[0].get_text(" ", strip=True))
         if label == "date of birth":
             if "dob" not in found:
                 found["dob"] = _normalize_dob(cells[1].get_text(" ", strip=True))
@@ -177,6 +201,10 @@ def _personal_fields(soup: BeautifulSoup) -> Dict[str, str]:
         key = _PERSON_LABELS.get(label)
         if key and key not in found:
             found[key] = cells[1].get_text(" ", strip=True)
+    if "dob" not in found:
+        div_dob = _div_date_of_birth(soup)
+        if div_dob is not None:
+            found["dob"] = div_dob
     return found
 
 
