@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from dashboard.extensions import get_collection
 from dashboard.routers.automation_control import _require_control_auth
 from dashboard.routers.pin_portal import client_fields_from_id_ocr
+from dashboard.routers.shannon_voice_lookup import _voice_auth_ok
 from dashboard.services.identity_media_service import save_upload_file, merge_id_photos_field
 from dashboard.services.id_ocr_service import last_name_token, normalize_person_name, resolve_legal_name
 from dashboard.services.id_scanner_service import IDScannerService
@@ -23,6 +24,16 @@ logger = logging.getLogger(__name__)
 
 shannon_id_api = APIRouter(prefix="/api", tags=["shannon_id"])
 shannon_id_pages = APIRouter(tags=["shannon_id_pages"])
+
+_ID_INBOX = "admin@shamrockbailbonds.biz"
+_JAIL_EMAIL_RE = re.compile(r"(jail|sheriff|corrections|inmate|detention|prison|doc\.)", re.I)
+
+
+def _require_shannon_id_auth(request: Request) -> JSONResponse | None:
+    """Allow staff session, GAS_API_KEY, LEADS_INTERNAL_TOKEN, or ELEVENLABS_TOOL_SECRET."""
+    if _voice_auth_ok(request):
+        return None
+    return _require_control_auth(request, allow_machine=True)
 
 _TOKEN_TTL_HOURS = 48
 _MAX_BYTES = 8 * 1024 * 1024
@@ -314,10 +325,187 @@ async def shannon_id_upload(
     }
 
 
+@shannon_id_api.post("/paperwork/shannon/request-id-photo")
+async def shannon_request_id_photo(request: Request):
+    """Direct ElevenLabs tool endpoint: mint 48h ID-upload link and text via BlueBubbles.
+
+    Eliminates GAS cold-start retries by minting the token in MongoDB and
+    dispatching the mobile upload link directly over Tailscale BlueBubbles.
+    Never texts 727-295-2245 and never emails a jail address.
+    """
+    denied = _require_shannon_id_auth(request)
+    if denied:
+        return denied
+    try:
+        body = await request.json() or {}
+    except Exception:
+        return JSONResponse({"success": False, "status": "error", "error": "invalid_json"}, status_code=400)
+
+    method = str(body.get("method") or body.get("channel") or "upload").strip().lower()
+    if method in ("text", "link", "sms", "imessage", "scan"):
+        method = "upload"
+    elif method in ("mail", "e-mail"):
+        method = "email"
+    elif method not in ("upload", "email", "both"):
+        method = "upload"
+
+    role = str(body.get("signer_role") or body.get("caller_role") or body.get("role") or "indemnitor").strip().lower()
+    if role in ("cosigner", "primary"):
+        role = "indemnitor"
+
+    phone = str(
+        body.get("phone")
+        or body.get("to_phone")
+        or body.get("caller_phone")
+        or body.get("indemnitor_phone")
+        or ""
+    ).strip()
+    email = str(body.get("email") or body.get("indemnitor_email") or "").strip()
+    caller_name = str(body.get("caller_name") or body.get("indemnitor_name") or "").strip()
+    defendant_name = str(body.get("defendant_name") or "").strip()
+
+    if role == "defendant" and method == "email":
+        return {
+            "success": False,
+            "status": "error",
+            "message": "Do not email the jail. I can text a photo-upload link to the family member posting the bond instead.",
+        }
+    if email and _JAIL_EMAIL_RE.search(email):
+        return {
+            "success": False,
+            "status": "error",
+            "message": "Never email a jail address. Give me the cosigner's mobile number or personal email instead.",
+        }
+    if method == "email" and (not email or "@" not in email):
+        return {
+            "success": False,
+            "status": "error",
+            "message": "I need their email address to send the ID instructions, or I can text an upload link instead.",
+        }
+    if method == "upload" and not phone:
+        return {
+            "success": False,
+            "status": "error",
+            "message": "I need a mobile number to text the ID upload link.",
+        }
+
+    packet_id = str(body.get("case_reference") or body.get("packet_id") or "").strip()
+    if not packet_id or _looks_like_call_sid(packet_id):
+        digits = "".join(ch for ch in phone if ch.isdigit())[-10:] or "UNK"
+        def_slug = re.sub(r"[^A-Z0-9]+", "-", defendant_name.upper()).strip("-")[:20]
+        packet_id = f"SH-{digits}-{def_slug}" if def_slug else f"SH-{secrets.token_hex(5).upper()}"
+
+    token = secrets.token_urlsafe(18)
+    now = _now()
+    exp = now + timedelta(hours=_TOKEN_TTL_HOURS)
+    set_fields: dict[str, Any] = {
+        "packet_id": packet_id,
+        "source": "shannon_voice",
+        "shannon_id_token": token,
+        "shannon_id_token_exp": exp.isoformat(),
+        "shannon_id_role": role,
+        "pending_staff_match": True,
+        "updated_at": now.isoformat(),
+    }
+    if defendant_name:
+        set_fields["defendant_name"] = defendant_name
+    if caller_name:
+        set_fields["shannon_confirmed_name"] = caller_name
+        set_fields["caller_name"] = caller_name
+        if role != "defendant":
+            set_fields["indemnitor_name"] = caller_name
+        elif not defendant_name:
+            set_fields["defendant_name"] = caller_name
+    if phone:
+        set_fields["indemnitor_phone" if role != "defendant" else "defendant_phone"] = phone
+    if email and role != "defendant":
+        set_fields["indemnitor_email"] = email
+
+    pkts = get_collection("paperwork_packets")
+    await pkts.update_one(
+        {"packet_id": packet_id},
+        {
+            "$set": set_fields,
+            "$setOnInsert": {"created_at": now.isoformat(), "kyc_uploads": [], "id_photos": {}},
+        },
+        upsert=True,
+    )
+    upload_url = f"{_public_base()}/paperwork/shannon/id/{token}"
+
+    sent_text = False
+    text_error = ""
+    if phone and (method in ("upload", "both") or method == "email"):
+        from dashboard.services.bb_client import send_shannon_voice_text
+
+        sms = (
+            f"☘️ Shamrock Bail Bonds: Photograph the front and back of your ID here: {upload_url}. "
+            f"Or email both photos to {_ID_INBOX}"
+            + (f" with {defendant_name} in the subject." if defendant_name else ".")
+        )
+        try:
+            res = await send_shannon_voice_text(phone, sms)
+            sent_text = bool(isinstance(res, dict) and res.get("success"))
+            if not sent_text:
+                text_error = str((res or {}).get("error") or "text_send_failed")
+        except Exception as exc:
+            logger.warning("shannon request-id-photo text failed: %s", type(exc).__name__)
+            text_error = type(exc).__name__
+
+    if method == "upload" and not sent_text:
+        return {
+            "success": False,
+            "status": "error",
+            "method": method,
+            "sent_text": False,
+            "sent_email": False,
+            "error": text_error or "text_send_failed",
+            "upload_url": upload_url,
+            "id_inbox": _ID_INBOX,
+            "case_reference": packet_id,
+            "packet_id": packet_id,
+            "message": (
+                f"I could not text the link right now. You can open {upload_url} on your phone, "
+                f"or email photos of the front and back of your ID to {_ID_INBOX}."
+            ),
+        }
+
+    if sent_text and method == "email":
+        spoken = (
+            f"I texted the photo upload link to your phone, and you can also email clear photos of the "
+            f"front and back of your ID to {_ID_INBOX}"
+            + (f" with {defendant_name} in the subject." if defendant_name else ".")
+        )
+    elif sent_text:
+        spoken = (
+            f"I just texted you a link. Open it and photograph the front and back of your ID. "
+            f"I will stay right here on the line while you take the photos."
+        )
+    else:
+        spoken = (
+            f"Please email clear photos of the front and back of your ID to {_ID_INBOX}"
+            + (f" with {defendant_name} in the subject" if defendant_name else "")
+            + f", or open {upload_url} on your phone."
+        )
+
+    return {
+        "success": True,
+        "status": "sent",
+        "method": method,
+        "sent_text": sent_text,
+        "sent_email": False,
+        "upload_url": upload_url,
+        "id_inbox": _ID_INBOX,
+        "case_reference": packet_id,
+        "packet_id": packet_id,
+        "expires_at": exp.isoformat(),
+        "message": spoken,
+    }
+
+
 @shannon_id_api.post("/paperwork/shannon/id-status")
 async def shannon_id_status(request: Request):
-    """Machine-auth poll: whether Shannon ID photos landed and what OCR read."""
-    denied = _require_control_auth(request, allow_machine=True)
+    """Machine-auth & direct ElevenLabs poll: whether Shannon ID photos landed and what OCR read."""
+    denied = _require_shannon_id_auth(request)
     if denied:
         return denied
     try:
@@ -330,22 +518,36 @@ async def shannon_id_status(request: Request):
     pkts = get_collection("paperwork_packets")
     doc = await pkts.find_one({"packet_id": packet_id}, {"_id": 0})
     if not doc:
-        return {"success": True, "received": False, "slots": {"govt_id_front": False, "govt_id_back": False}, "ocr": {}, "spoken": "I do not have an ID photo yet."}
+        msg = "I do not have an ID photo yet. Tell them to open the text and photograph the front and back."
+        return {
+            "success": True,
+            "status": "waiting",
+            "received": False,
+            "packet_id": packet_id,
+            "case_reference": packet_id,
+            "slots": {"govt_id_front": False, "govt_id_back": False},
+            "ocr": {},
+            "spoken": msg,
+            "message": msg,
+        }
     photos = doc.get("id_photos") or {}
     slots = {k: bool(photos.get(k)) for k in ("govt_id_front", "govt_id_back")}
     ocr = {k: v for k, v in (doc.get("id_ocr_fields") or {}).items() if v}
     received = bool(slots.get("govt_id_front") or slots.get("govt_id_back"))
     conflict = doc.get("id_ocr_name_conflict") if isinstance(doc.get("id_ocr_name_conflict"), dict) else None
-    spoken = _ocr_spoken(ocr, conflict) if received else "I do not have an ID photo yet."
+    spoken = _ocr_spoken(ocr, conflict) if received else "I do not have an ID photo yet. Tell them to open the text and photograph the front and back."
     if received and not spoken:
         spoken = "I have the ID photo, but I could not read the print. Ask them to confirm their name as it appears on the license."
     return {
         "success": True,
+        "status": "received" if received else "waiting",
         "received": received,
         "packet_id": packet_id,
+        "case_reference": packet_id,
         "slots": slots,
         "ocr": ocr,
         "spoken": spoken,
+        "message": spoken,
         "name_conflict": conflict,
         "name_source": doc.get("id_ocr_name_source") or "",
     }

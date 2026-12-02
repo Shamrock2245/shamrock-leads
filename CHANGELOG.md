@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-02 (Direct Hetzner FastAPI endpoints for ElevenLabs ID photo capture)
+
+### Added
+- **Eliminated GAS cold-start retries on `request_id_photo` and `check_id_upload`.** `dashboard/routers/shannon_id.py` adds `POST /api/paperwork/shannon/request-id-photo` (mints the 48h ID-upload token directly in MongoDB and texts the link over Tailscale BlueBubbles, blocking `727-295-2245` and jail email domains) and updates `POST /api/paperwork/shannon/id-status` to accept `ELEVENLABS_TOOL_SECRET` and return ElevenLabs-native `status`/`case_reference`/`message` fields alongside existing GAS fields.
+
+### Tests
+- `tests/test_shannon_id_direct.py` (registered in CI) verifies fail-closed auth, CallSid rewriting, BlueBubbles link dispatch, jail-email / `727` blocking, and direct `id-status` responses.
+
 ## [Unreleased] — 2026-12-02 (Manatee booking detail DOB and bond)
 
 ### Fixed

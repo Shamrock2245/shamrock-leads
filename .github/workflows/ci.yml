@@ -257,6 +257,7 @@ jobs:
             tests/test_paperwork_done.py \
             tests/test_shannon_voice_paperwork.py \
             tests/test_shannon_voice_lookup.py \
+            tests/test_shannon_id_direct.py \
             tests/test_surety_agent_paperwork_e2e.py \
             tests/test_wix_imessage_send.py \
             tests/test_swipesimple_invoice_claims.py \
