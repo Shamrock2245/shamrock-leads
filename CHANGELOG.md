@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-02 (Manatee booking detail DOB and bond)
+
+### Fixed
+- **Manatee detail pages can supply DOB and per-charge bonds.** `parse_booking_detail` reads Date of Birth from the Personal Information card's `value` attribute and `Bond Amt.` from the desktop `table#bookings-table` charge table. The mobile clone is ignored. A blank bond stays `""` and a published 0 is kept. `Bond_Amount` is never a sum. `In Custody (Hold)` still uses `parse_released`. A missing detail header raises `ParseDriftError`. The Mac relay detail walk uses those values when the relay is configured, at 0.4 seconds or slower and at most 200 pages per run. With no detail fetcher, the listing record is unchanged. Manatee stays `fail_closed`.
+
+### Tests
+- `tests/test_fl_manatee_booking_detail.py` (on the CI list) covers published bonds, a blank bond, a published 0, the ignored mobile table, header drift, the pause and cap, and a relay fetch versus fail closed.
+
 ## [Unreleased] — 2026-12-02 (Manatee In Custody Hold)
 
 ### Fixed
