@@ -149,6 +149,45 @@ def test_detail_walk_paces_and_caps_like_hernando():
     assert out[1].Bond_Amount == ""
 
 
+def test_published_per_charge_bonds_are_not_a_booking_total(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.first_appearance_watcher import FirstAppearanceWatcher
+
+    seen = {}
+
+    class _Arrests:
+        def find(self, query, *args, **kwargs):
+            seen["query"] = query
+            return SimpleNamespace(sort=lambda *a, **k: SimpleNamespace(limit=lambda n: []))
+
+    watcher = FirstAppearanceWatcher.__new__(FirstAppearanceWatcher)
+    watcher._arrests = _Arrests()
+    watcher._stored_fa_target_counties = lambda: ["Lee"]
+    monkeypatch.delenv("WATCH_COUNTIES", raising=False)
+    watcher._query_candidates()
+    assert seen["query"]["extra.bond_published"] == {"$ne": True}
+
+    doc = {
+        "county": "Manatee",
+        "booking_number": BOOKING,
+        "detail_url": f"https://manatee-sheriff.revize.com/bookings/{BOOKING}",
+        "bond_amount_raw": "",
+        "extra": {
+            "bond_published": True,
+            "charge_details": [
+                {"description": "BATTERY", "bond_amount": "150.00"},
+                {"description": "THEFT", "bond_amount": "0.00"},
+            ],
+        },
+    }
+    watcher._scrapers = {}
+    kept = watcher._refetch_record(doc)
+    assert kept is not None
+    assert kept.Bond_Amount == ""
+    assert [row["bond_amount"] for row in kept.extra_data["charge_details"]] == ["150.00", "0.00"]
+
+
 def test_relay_strategy_fetches_the_detail_url_and_fail_closed_does_not():
     seen = []
 
