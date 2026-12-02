@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-02 (Manatee In Custody Hold)
+
+### Fixed
+- **Manatee roster accepts the published Released value `In Custody (Hold)`.** `parse_released` treats that phrase as In Custody after case and whitespace normalization, and `status_source` records the published label. Plain `In Custody`, a release date, and blank cells are unchanged. Any other value, including a different parenthetical, still raises `ParseDriftError`. Bond from the listing stays `""`. Manatee stays `fail_closed`.
+
+### Tests
+- `tests/test_fl_manatee_released_status.py` (already on the CI list) covers the Hold value, plain In Custody, a date, and an unknown value.
+
 ## [Unreleased] — 2026-12-02 (Sarasota detail Date of Birth)
 
 ### Fixed

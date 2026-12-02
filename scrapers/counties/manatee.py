@@ -24,10 +24,12 @@ Source contract (columns mapped by header, never by position):
   CF-blocked, so ``Bond_Amount`` and ``Bond_Type`` stay ``""`` (unknown; the
   scorer gives no bond points and hydrate leaves the amount blank). Never "0".
 * ``Released`` is a required column. The published label "In Custody" gives
-  In Custody; Yes / Released or a date gives Released (status_source recorded);
-  Blank / No / N/A / "-" publish no status, so Status is "" (2026-10-16). Anything else raises
-  ParseDriftError, so header or value drift fails closed instead of marking
-  everyone In Custody.
+  In Custody. The published label "In Custody (Hold)" also gives In Custody,
+  and ``status_source`` records that label. Yes / Released or a date gives
+  Released (status_source recorded). Blank / No / N/A / "-" publish no status,
+  so Status is "" (2026-10-16). Anything else, including another parenthetical,
+  raises ParseDriftError, so header or value drift fails closed instead of
+  marking everyone In Custody.
 * Paging fails closed (ParseDriftError, nothing written) on a missing table,
   missing required column, an empty first page, a repeated page, an empty
   page the pager still offered, a MAX_PAGES stop while a next page is still
@@ -86,6 +88,8 @@ REQUIRED_COLUMNS = ("booking", "last", "first", "charge", "arrest_date", "releas
 _BOOKING_RE = re.compile(r"^(?=.*\d)[A-Z0-9][A-Z0-9-]{3,19}$", re.I)
 _DETAIL_ID_RE = re.compile(r"/bookings/([A-Za-z0-9-]+)/?(?:[?#].*)?$")
 _IN_CUSTODY_VALUES = {"in custody"}  # the source's own label
+# One published phrase. Whitespace and case do not count. Not a wildcard.
+_IN_CUSTODY_HOLD_COMPACT = "incustody(hold)"
 _BLANK_RELEASED_VALUES = {"", "no", "n/a", "na", "-"}  # no published status: ""
 STATUS_SOURCE_LABEL = "published_released_cell_label"
 STATUS_SOURCE_RELEASE_DATE = "published_release_date"
@@ -281,11 +285,20 @@ def parse_date_time(text: str, *, strict: bool = False) -> Tuple[str, str]:
     return raw, ""
 
 
+def _compact_released(value: str) -> str:
+    return re.sub(r"\s+", "", value or "").lower()
+
+
+def is_in_custody_hold(value: str) -> bool:
+    """True only for the published phrase ``In Custody (Hold)``."""
+    return _compact_released(value) == _IN_CUSTODY_HOLD_COMPACT
+
+
 def parse_released(value: str) -> Tuple[str, str]:
     """Return ``(Status, Release_Date)``; unrecognised values raise ParseDriftError."""
     v = re.sub(r"\s+", " ", (value or "").strip())
     low = v.lower()
-    if low in _IN_CUSTODY_VALUES:
+    if low in _IN_CUSTODY_VALUES or is_in_custody_hold(v):
         return "In Custody", ""
     if low in _BLANK_RELEASED_VALUES:
         return "", ""
@@ -340,7 +353,8 @@ def parse_roster_page(payload: Dict[str, Any], *, page_no: int = 1) -> List[Dict
                 f"Manatee: Booking # cell {booking!r} != detail link id {m.group(1)!r} "
                 f"on page {page_no} (column shift)"
             )
-        status, release_date = parse_released(cells[idx["released"]])
+        released_cell = cells[idx["released"]]
+        status, release_date = parse_released(released_cell)
         arrest_date, arrest_time = parse_date_time(cells[idx["arrest_date"]])
         img = str(row.get("img") or "").strip()
         out.append({
@@ -353,6 +367,7 @@ def parse_roster_page(payload: Dict[str, Any], *, page_no: int = 1) -> List[Dict
             "arrest_time": arrest_time,
             "status": status,
             "release_date": release_date,
+            "released_published": released_cell if is_in_custody_hold(released_cell) else "",
             "detail_url": urljoin(BASE_URL + "/", href) if m else "",
             "mugshot_url": urljoin(BASE_URL + "/", img) if img else "",
         })
@@ -384,7 +399,10 @@ def build_records(rows: List[Dict[str, Any]]) -> List[ArrestRecord]:
         person = (r["last"].upper(), r["first"].upper())
         g = grouped.get(key)
         if g is None:
-            grouped[key] = g = {**r, "person": person, "charges": [], "statuses": [], "release_dates": []}
+            grouped[key] = g = {
+                **r, "person": person, "charges": [], "statuses": [],
+                "release_dates": [], "hold_labels": [],
+            }
             order.append(key)
         elif g["person"] != person:
             raise ParseDriftError(
@@ -394,6 +412,8 @@ def build_records(rows: List[Dict[str, Any]]) -> List[ArrestRecord]:
         if r["charge"]:
             g["charges"].append(r["charge"])
         g["statuses"].append(r["status"])
+        if r.get("released_published"):
+            g["hold_labels"].append(r["released_published"])
         if r["release_date"]:
             g["release_dates"].append(r["release_date"])
         for k in ("arrest_date", "arrest_time", "middle", "detail_url", "mugshot_url"):
@@ -408,7 +428,8 @@ def build_records(rows: List[Dict[str, Any]]) -> List[ArrestRecord]:
             status = "Released"
             status_source = STATUS_SOURCE_RELEASE_DATE if g["release_dates"] else STATUS_SOURCE_LABEL
         elif "In Custody" in g["statuses"]:
-            status, status_source = "In Custody", STATUS_SOURCE_LABEL
+            status = "In Custody"
+            status_source = g["hold_labels"][0] if g["hold_labels"] else STATUS_SOURCE_LABEL
         else:
             status, status_source = "", ""
         full_name = f"{g['last']}, {g['first']}" + (f" {g['middle']}" if g["middle"] else "")
