@@ -45,7 +45,7 @@ def _row(
     return [booking, offense, counts, arraign, bond, bond_type, intake, case, release, hold]
 
 
-def _page(rows, *, pin=PIN, stacked=None):
+def _page(rows, *, pin=PIN, stacked=None, dob="02/02/2000"):
     def table(body_rows, table_id=""):
         attr = f' id="{table_id}"' if table_id else ' class="stacked"'
         head = "".join(f"<th>{name}</th>" for name in COLUMNS)
@@ -55,10 +55,13 @@ def _page(rows, *, pin=PIN, stacked=None):
         return f"<table{attr}><tr>{head}</tr>{body}</table>"
 
     stacked_html = table(stacked) if stacked else ""
+    dob_row = (
+        f"<tr><th>Date of Birth</th><td>{dob}</td></tr>" if dob is not None else ""
+    )
     return (
         "<table id='personal'>"
         f"<tr><th>PIN</th><td>{pin}</td></tr>"
-        "<tr><th>Date of Birth</th><td>02/02/2000</td></tr>"
+        f"{dob_row}"
         "<tr><th>Race</th><td>W</td></tr>"
         "<tr><th>Sex</th><td>M</td></tr>"
         "<tr><th>Location</th><td>POD 1</td></tr>"
@@ -66,6 +69,39 @@ def _page(rows, *, pin=PIN, stacked=None):
         + table(rows, "data-table")
         + stacked_html
     )
+
+
+def test_published_date_of_birth_is_stored_and_blank_or_missing_stays_empty():
+    """The detail label is the only DOB source. The listing date is not used."""
+    present = _page(
+        [_row("202500001111", "BATTERY", case="2024 CF 000111 NC")],
+        dob="3/4/1991",
+    )
+    records, _stats = parse_detail_page(present, pin=PIN, label=LABEL, on_roster=True)
+    assert len(records) == 1
+    assert records[0].DOB == "03/04/1991"
+    assert "03/04/1991" not in records[0].Full_Name
+    assert "02/02/2000" not in records[0].Full_Name
+    kept = _page(
+        [_row("202500001111", "BATTERY", case="2024 CF 000111 NC")],
+        dob="as published",
+    )
+    kept_records, _stats = parse_detail_page(kept, pin=PIN, label=LABEL, on_roster=True)
+    assert kept_records[0].DOB == "as published"
+
+    blank = _page(
+        [_row("202500001111", "BATTERY", case="2024 CF 000111 NC")],
+        dob="   ",
+    )
+    blank_records, _stats = parse_detail_page(blank, pin=PIN, label=LABEL, on_roster=True)
+    assert blank_records[0].DOB == ""
+
+    missing = _page(
+        [_row("202500001111", "BATTERY", case="2024 CF 000111 NC")],
+        dob=None,
+    )
+    missing_records, _stats = parse_detail_page(missing, pin=PIN, label=LABEL, on_roster=True)
+    assert missing_records[0].DOB == ""
 
 
 def test_listing_href_spaces_are_stripped_and_the_label_date_is_dropped():
@@ -103,11 +139,12 @@ def test_detail_rows_are_keyed_on_the_court_case_number():
     assert shared_record.Booking_Number != PIN
     assert PIN not in shared_record.extra_data["booking_numbers"]
     assert shared_record.Last_Name == "TESTER" and shared_record.First_Name == "ALEX"
-    assert shared_record.DOB == ""
+    assert shared_record.DOB == "02/02/2000"
     assert "02/02/2000" not in shared_record.Full_Name
     assert shared_record.Status == "In Custody"
     assert shared_record.Race == "W" and shared_record.Sex == "M"
     other = by_case["2024 MM 000222 NC"]
+    assert other.DOB == "02/02/2000"
     assert other.Booking_Number == ""
     assert other.extra_data["booking_numbers"] == ["202500001111"]
     assert other.Bond_Amount == "0"
