@@ -11,6 +11,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Tests
 - `tests/test_fl_manatee_released_status.py` (already on the CI list) covers the Hold value, plain In Custody, a date, and an unknown value.
 
+## [Unreleased] — 2026-12-02 (Sarasota detail Date of Birth)
+
+### Fixed
+- **Sarasota detail pages store the published Date of Birth.** `scrapers/counties/sarasota_contract.py` maps the `Date of Birth` label onto `ArrestRecord.DOB`. A `MM/DD/YYYY`, `YYYY-MM-DD`, or `MM-DD-YYYY` value is written as `MM/DD/YYYY`, the same way Pinellas normalizes a date of birth. Any other published text is kept. A blank or missing label stays empty, and the listing-label date is not used. Sarasota stays `fail_closed` and `SOURCE_CONTRACT_VALIDATED` stays false.
+
+### Tests
+- `tests/test_sarasota_detail_contract.py` (already on the CI list) covers a published date, a blank label, and a missing label.
+
 ## [Unreleased] — 2026-11-30 (Mac relay detail pages and Manatee Released Date)
 
 ### Fixed
