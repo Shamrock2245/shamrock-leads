@@ -363,6 +363,10 @@ class FirstAppearanceWatcher:
             ],
             # Must have a detail URL to re-fetch
             "detail_url": {"$exists": True, "$ne": ""},
+            # A published per-charge bond is not a missing booking total.
+            # The generic parser would keep the first charge of at least $100
+            # and store it as the booking total.
+            "extra.bond_published": {"$ne": True},
         }
 
         target_counties = resolve_fa_watch_counties(
@@ -465,6 +469,14 @@ class FirstAppearanceWatcher:
 
         if not detail_url:
             return None
+
+        # Published per-charge bonds stay on the charges. Do not refetch them
+        # into one booking total.
+        if (doc.get("extra") or {}).get("bond_published") is True:
+            record = ArrestRecord.from_mongo_doc(doc)
+            record.LastCheckedMode = "UPDATE"
+            record.LastChecked = datetime.now(timezone.utc).isoformat()
+            return record
 
         # Fail-closed sources are never contacted (config.source_guard).
         if self._source_blocked(doc, detail_url, self._scrapers.get(county)):
