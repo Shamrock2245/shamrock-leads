@@ -539,19 +539,24 @@ def parse_booking_detail(page_html: str, booking: str) -> Dict[str, Any]:
 
 
 def apply_booking_detail(record: ArrestRecord, detail: Dict[str, Any]) -> ArrestRecord:
-    """Copy published DOB and per-charge bonds. ``Bond_Amount`` is never a sum."""
+    """Copy published DOB and per-charge bonds. ``Bond_Amount`` is never a sum.
+
+    A detail table with headers but no charge rows does not erase the roster
+    charges. Those stay as the listing published them.
+    """
     record.DOB = detail.get("dob") or ""
     charges = list(detail.get("charges") or [])
-    record.extra_data["charge_details"] = [
-        {
-            "charge": row["description"],
-            "description": row["description"],
-            "statute": row["statute"],
-            "bond_amount": row["bond_amount"],
-        }
-        for row in charges
-    ]
-    record.extra_data["bond_published"] = any(row["bond_amount"] != "" for row in charges)
+    if charges:
+        record.extra_data["charge_details"] = [
+            {
+                "charge": row["description"],
+                "description": row["description"],
+                "statute": row["statute"],
+                "bond_amount": row["bond_amount"],
+            }
+            for row in charges
+        ]
+        record.extra_data["bond_published"] = any(row["bond_amount"] != "" for row in charges)
     record.Bond_Amount = ""
     if detail.get("status_source"):
         record.Status = detail.get("status") or ""

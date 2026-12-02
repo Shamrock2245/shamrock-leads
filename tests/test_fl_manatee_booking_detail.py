@@ -103,6 +103,18 @@ def test_blank_bond_and_missing_dob_stay_empty():
     assert bare.extra_data["bond_published"] is False
 
 
+def test_empty_detail_charge_table_keeps_roster_charges():
+    detail = parse_booking_detail(_page(bonds=()), BOOKING)
+    record = apply_booking_detail(_record(), detail)
+    assert record.DOB == "1991-03-04"
+    assert record.Charges == "LISTING CHARGE"
+    assert record.extra_data["charge_details"] == [
+        {"charge": "LISTING CHARGE", "description": "LISTING CHARGE"},
+    ]
+    assert record.extra_data["bond_published"] is False
+    assert record.Bond_Amount == ""
+
+
 def test_detail_header_drift_fails_closed():
     with pytest.raises(ParseDriftError, match="bond amt."):
         parse_booking_detail(_page(header="Bond"), BOOKING)
