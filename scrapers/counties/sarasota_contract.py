@@ -144,6 +144,23 @@ def _format_total(total: float) -> str:
     return f"{total:.2f}"
 
 
+def _normalize_dob(text: str) -> str:
+    """Pinellas shape: strip, then ``MM/DD/YYYY`` when the text is a known date.
+
+    An empty value stays empty. Text that is not one of those date shapes is
+    kept as published. Nothing is inferred.
+    """
+    text = (text or "").strip()
+    if not text:
+        return ""
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%m/%d/%Y")
+        except ValueError:
+            continue
+    return text
+
+
 def _personal_fields(soup: BeautifulSoup) -> Dict[str, str]:
     found: Dict[str, str] = {}
     for tr in soup.find_all("tr"):
@@ -154,6 +171,8 @@ def _personal_fields(soup: BeautifulSoup) -> Dict[str, str]:
             continue
         label = cells[0].get_text(" ", strip=True).rstrip(":").strip().lower()
         if label == "date of birth":
+            if "dob" not in found:
+                found["dob"] = _normalize_dob(cells[1].get_text(" ", strip=True))
             continue
         key = _PERSON_LABELS.get(label)
         if key and key not in found:
@@ -321,6 +340,7 @@ def parse_detail_page(
             Last_Name=names["last"],
             Race=person.get("race", ""),
             Sex=person.get("sex", ""),
+            DOB=person.get("dob", ""),
             Booking_Date=intake_date,
             Booking_Time=intake_time,
             Charges=" | ".join(c["description"] for c in charges if c["description"]),
