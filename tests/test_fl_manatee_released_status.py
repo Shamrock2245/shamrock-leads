@@ -1,7 +1,12 @@
 """Manatee: only a published Released label or date sets Status, with status_source."""
 import pytest
 
-from scrapers.counties.manatee import build_records, parse_roster_page
+from scrapers.counties.manatee import (
+    ManateeCountyScraper,
+    build_records,
+    parse_released,
+    parse_roster_page,
+)
 from scrapers.scraper_resilience import ParseDriftError
 from tests.test_fl_sarasota_manatee_audit import _page, _row
 
@@ -14,6 +19,38 @@ def _rec(*released):
 def test_blank_no_na_give_empty_status(value):
     rec = _rec(value)
     assert rec.Status == "" and "status_source" not in rec.extra_data
+
+
+def test_in_custody_hold_is_in_custody_and_unknown_still_fails():
+    """The published Hold phrase is In Custody. Another parenthetical still fails."""
+    def one(released):
+        row = _row(last="TESTER", first="ALEX", middle="Q", released=released)
+        return build_records(parse_roster_page(_page([row])))[0]
+
+    hold = one("In Custody (Hold)")
+    assert hold.Status == "In Custody"
+    assert hold.Release_Date == ""
+    assert hold.Bond_Amount == ""
+    assert hold.extra_data["status_source"] == "In Custody (Hold)"
+    assert ManateeCountyScraper.SOURCE_CONTRACT_VALIDATED is False
+
+    folded = one("  in   CUSTODY (hold) ")
+    assert folded.Status == "In Custody"
+    assert folded.extra_data["status_source"] == "in CUSTODY (hold)"
+
+    plain = one("In Custody")
+    assert (plain.Status, plain.extra_data["status_source"]) == (
+        "In Custody", "published_released_cell_label",
+    )
+
+    dated = one("10/07/2026")
+    assert (dated.Status, dated.Release_Date, dated.extra_data["status_source"]) == (
+        "Released", "2026-10-07", "published_release_date",
+    )
+
+    for value in ("In Custody (Other)", "In Custody (Hold) pending"):
+        with pytest.raises(ParseDriftError, match="Released"):
+            parse_released(value)
 
 
 def test_in_custody_label():
