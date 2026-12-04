@@ -32,3 +32,7 @@ The layer publishes no booking number, so the scraper keys on `GlobalID` (a GIS 
 - If they differ, the key is not stable. Miami-Dade then needs an owner decision (fail_closed, or a different source with a real booking number). The MDCR search is reCAPTCHA-gated, so it is out of scope.
 
 Health is not changed in this PR.
+
+## Statute codes (2026-12-04)
+
+The 2026-10-09 field check already listed `ChargeCode1`, `ChargeCode2` and `ChargeCode3` beside `Charge1`, `Code2` and `Charge3`. The query now asks for those three codes and stores each published value on `charge_details.statute`. `Charges` stays the description text, so the no-DOB fallback key does not change. A blank code stays empty. A published `0` is kept. A code with no description is kept and does not invent a charge title. Address, city and ZIP stay off the query. Bond, custody and `Booking_Number` stay blank because the layer does not publish them. Health stays `unverified`.

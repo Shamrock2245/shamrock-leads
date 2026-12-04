@@ -21,7 +21,8 @@ BOOK_MS = int(datetime(2026, 10, 7, 4, tzinfo=timezone.utc).timestamp() * 1000)
 
 def _attrs(oid, **over):
     a = {"ObjectId": oid, "GlobalID": f"gid-{oid}", "BookDate": BOOK_MS, "Defendant": f"DOE, JANE{oid}",
-         "DOB": None, "Charge1": "BATTERY", "Code2": None, "Charge3": None}
+         "DOB": None, "ChargeCode1": None, "Charge1": "BATTERY", "ChargeCode2": None, "Code2": None,
+         "ChargeCode3": None, "Charge3": None}
     a.update(over)
     return a
 

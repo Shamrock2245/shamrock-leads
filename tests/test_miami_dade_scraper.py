@@ -62,6 +62,11 @@ class TestMiamiDadeCountyScraper(unittest.TestCase):
         self.assertNotIn("GlobalID", OUT_FIELDS)  # reissued on republish; not fetched
         self.assertIn("BookDate", OUT_FIELDS)
         self.assertIn("Defendant", OUT_FIELDS)
+        self.assertIn("ChargeCode1", OUT_FIELDS)
+        self.assertIn("ChargeCode2", OUT_FIELDS)
+        self.assertIn("ChargeCode3", OUT_FIELDS)
+        self.assertNotIn("City", OUT_FIELDS)
+        self.assertNotIn("CityStateZip", OUT_FIELDS)
 
 
 if __name__ == "__main__":

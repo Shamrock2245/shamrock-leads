@@ -1,0 +1,41 @@
+{
+  "description": "Synthetic Miami-Dade ArcGIS attributes. Field names match the 2026-10-09 miamidade_jail_data layer. Values are not from a live roster.",
+  "features": [
+    {
+      "ObjectId": 1,
+      "BookDate": 1791360000000,
+      "Defendant": "SYNTH, AVERY Q",
+      "DOB": 670032000000,
+      "ChargeCode1": "784.03",
+      "Charge1": "BATTERY",
+      "ChargeCode2": "812.014",
+      "Code2": "THEFT",
+      "ChargeCode3": "0",
+      "Charge3": ""
+    },
+    {
+      "ObjectId": 2,
+      "BookDate": 1791360000000,
+      "Defendant": "SYNTH, AVERY Q",
+      "DOB": 670032000000,
+      "ChargeCode1": "948.01",
+      "Charge1": "HOLD",
+      "ChargeCode2": null,
+      "Code2": null,
+      "ChargeCode3": null,
+      "Charge3": null
+    },
+    {
+      "ObjectId": 3,
+      "BookDate": 1791360000000,
+      "Defendant": "SYNTH, BLAIR",
+      "DOB": null,
+      "ChargeCode1": "784.03",
+      "Charge1": "BATTERY",
+      "ChargeCode2": null,
+      "Code2": null,
+      "ChargeCode3": "901.01",
+      "Charge3": null
+    }
+  ]
+}
