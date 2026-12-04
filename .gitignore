@@ -33,6 +33,7 @@ config/google-services.json
 !docs/recon/live_emitter_evidence.json
 !docs/recon/smoke_evidence.json
 !deployment/tailscale/acl-policy.json
+!tests/fixtures/fl_miami_dade_charge_codes.json
 !tests/fixtures/docuseal_template_snapshot.json
 !tests/fixtures/docuseal_charge_capacity.json
 !templates/palmetto/palmetto_docuseal_field_spec.json

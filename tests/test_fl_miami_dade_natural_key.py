@@ -35,7 +35,8 @@ DOB_B = int(datetime(1985, 6, 7, 4, tzinfo=timezone.utc).timestamp() * 1000)
 
 def _row(oid, gid, name="ZZSYNTH, ALPHA", dob=DOB_A, c1="BATTERY", c2=None, c3=None, book=BOOK_MS):
     return {"ObjectId": oid, "GlobalID": gid, "BookDate": book, "Defendant": name, "DOB": dob,
-            "Charge1": c1, "Code2": c2, "Charge3": c3}
+            "ChargeCode1": None, "Charge1": c1, "ChargeCode2": None, "Code2": c2,
+            "ChargeCode3": None, "Charge3": c3}
 
 
 def _snapshot(monkeypatch, rows):

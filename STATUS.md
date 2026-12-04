@@ -16,6 +16,10 @@
 
 ---
 
+## Miami-Dade statute codes (2026-12-04)
+
+The ArcGIS jail layer publishes `ChargeCode1`, `ChargeCode2` and `ChargeCode3` next to the charge text. The scraper stores each code on `charge_details.statute` and leaves `Charges` as the description text, so the no-DOB fallback key is unchanged. A blank code stays empty. A published `0` is kept. Address, city and ZIP stay off the query. `Booking_Number`, bond and custody stay empty because the layer does not publish them. Health stays `unverified` (matrix `recon_only`). No status promotion.
+
 ## Mac relay detail URLs and Manatee Released Date (2026-11-30)
 
 The Manatee roster header `Released Date` maps to the released column. The Mac relay may fetch the two listing pages plus a Sarasota `viewInmate.php?id=` page whose id is digits only, and a Manatee `/bookings/<booking id>` page in the scraper's booking-id shape. Other hosts, paths, query parameters, and traversals are rejected. Detail fetches use the relay only when that is the strategy already chosen. Manatee and Sarasota stay `fail_closed`. Sarasota stays keyed on the Court Case Number.

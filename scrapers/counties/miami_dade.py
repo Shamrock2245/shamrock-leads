@@ -17,7 +17,11 @@ Features:
 The layer (a Table: miamidade_jail_data/FeatureServer/0) publishes BookDate,
 Defendant, Address, CityStateZip, DOB, ChargeCode1-3 (statute codes),
 Charge1/Code2/Charge3, Zip, Filler (always null), City, State, Zip1, plus the
-system ObjectId and GlobalID. There is no booking, jail or case number, and the
+system ObjectId and GlobalID. ChargeCode1-3 are stored on
+``extra_data["charge_details"]`` as ``statute``. ``Charges`` stays the
+description text (Charge1 / Code2 / Charge3) so the no-DOB fallback key does
+not move when a code is added. Address, City, ZIP and CityStateZip are not
+requested. There is no booking, jail or case number, and the
 ObjectId/GlobalID are map row ids reissued on every republish (2026-10-09
 08:03 ET: 840 of 841 snapshot rows got a new GlobalID). #166 failed closed.
 
@@ -64,7 +68,12 @@ REQUEST_TIMEOUT = 30
 # Retrieve only source fields needed for identity, deduplication, and charges.
 # DOB is part of the internal natural key. ObjectId is only used to check
 # paging within one run (it is reissued on republish and is never a key).
-OUT_FIELDS = "ObjectId,BookDate,Defendant,DOB,Charge1,Code2,Charge3"
+# ChargeCode1-3 are the published statute codes beside Charge1 / Code2 / Charge3.
+# Address, City, ZIP and CityStateZip stay off this list.
+OUT_FIELDS = (
+    "ObjectId,BookDate,Defendant,DOB,"
+    "ChargeCode1,Charge1,ChargeCode2,Code2,ChargeCode3,Charge3"
+)
 
 HEADERS = {
     "User-Agent": HONEST_USER_AGENT,
@@ -74,7 +83,16 @@ HEADERS = {
     "Origin": "https://gis-mdc.opendata.arcgis.com",
 }
 
-REQUIRED_FIELDS = ("ObjectId", "BookDate", "Defendant", "DOB", "Charge1", "Code2", "Charge3")
+REQUIRED_FIELDS = (
+    "ObjectId", "BookDate", "Defendant", "DOB",
+    "ChargeCode1", "Charge1", "ChargeCode2", "Code2", "ChargeCode3", "Charge3",
+)
+# Statute code beside the description text. The description keys are not numbered alike.
+_CHARGE_SLOTS = (
+    ("ChargeCode1", "Charge1"),
+    ("ChargeCode2", "Code2"),
+    ("ChargeCode3", "Charge3"),
+)
 
 MD_DEDUPE_VERSION = MD_KEY_PREFIX.rstrip(":")  # "md_dedupe_v2"
 MD_DEDUPE_LABEL = (
@@ -139,6 +157,55 @@ def _merge_charges(a: str, b: str) -> str:
         if c and _norm(c) not in {_norm(x) for x in out}:
             out.append(c)
     return " | ".join(out)
+
+
+def _published_text(value: Any) -> str:
+    """A published cell as text. Null, blank, bool and non-scalars are "". A published 0 stays "0"."""
+    if value is None or isinstance(value, bool) or isinstance(value, (dict, list)):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def charge_slots(attrs: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
+    """Description text plus per-slot statute rows from one feature.
+
+    ``Charges`` is only the published description text, in slot order, so the
+    no-DOB fallback key (which hashes that text) does not change when a statute
+    code is stored. A slot with neither a code nor a description is omitted.
+    ``bond_amount`` is None: this layer publishes no bond.
+    """
+    texts: List[str] = []
+    details: List[Dict[str, Any]] = []
+    for code_key, text_key in _CHARGE_SLOTS:
+        statute = _published_text(attrs.get(code_key))
+        text = _published_text(attrs.get(text_key))
+        if text:
+            texts.append(text)
+        if statute or text:
+            details.append({
+                "charge": text,
+                "description": text,
+                "statute": statute,
+                "bond_amount": None,
+            })
+    return " | ".join(texts), details
+
+
+def _merge_charge_details(left: List[Dict[str, Any]], right: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Union of charge slots. Same statute + description is kept once."""
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for row in list(left) + list(right):
+        if not isinstance(row, dict):
+            continue
+        key = (_norm(row.get("statute")), _norm(row.get("charge")))
+        if key in seen or key == ("", ""):
+            continue
+        seen.add(key)
+        out.append(row)
+    return out
 
 
 class MiamiDadeContractError(RuntimeError):
@@ -238,6 +305,10 @@ class MiamiDadeCountyScraper(BaseScraper):
                     # Same person, DOB and BookDate twice in one snapshot (e.g. a
                     # same-day re-booking): one record with both charge lists.
                     prior.Charges = _merge_charges(prior.Charges, record.Charges)
+                    prior.extra_data["charge_details"] = _merge_charge_details(
+                        prior.extra_data.get("charge_details") or [],
+                        record.extra_data.get("charge_details") or [],
+                    )
                     merged_same_key += 1
             if not data.get("exceededTransferLimit", False) and fetched < expected:
                 break
@@ -300,15 +371,10 @@ class MiamiDadeCountyScraper(BaseScraper):
             full_name = attrs.get("Defendant", "").strip()
             first_name, middle_name, last_name = self._parse_name(full_name)
             
-            # Charges — layer fields are Charge1, Code2 (charge 2 text), Charge3.
+            # Charges — descriptions are Charge1, Code2, Charge3. Statute codes are
+            # ChargeCode1-3, stored on charge_details and not folded into Charges.
             # There is no bond/bail attribute on this FeatureServer (2026-10-07).
-            charges_list = []
-            for key in ("Charge1", "Code2", "Charge3"):
-                charge = attrs.get(key)
-                if charge and str(charge).strip():
-                    charges_list.append(str(charge).strip())
-
-            charges_str = " | ".join(charges_list)  # "" when the layer lists none; never a placeholder
+            charges_str, charge_details = charge_slots(attrs)
             
             # The layer has no booking number and its row ids (ObjectId/GlobalID)
             # are reissued on republish, so Booking_Number stays blank and the
@@ -344,6 +410,7 @@ class MiamiDadeCountyScraper(BaseScraper):
                     "md_dedupe_label": MD_DEDUPE_LABEL,
                     "md_key_fallback": fallback,
                     "bond_published": False,
+                    "charge_details": charge_details,
                 },
             )
         except Exception as e:

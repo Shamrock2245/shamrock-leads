@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-04 (Miami-Dade statute codes)
+
+### Fixed
+- **Miami-Dade stores the published statute codes.** The ArcGIS jail layer publishes `ChargeCode1`, `ChargeCode2` and `ChargeCode3` beside `Charge1`, `Code2` and `Charge3`. `scrapers/counties/miami_dade.py` now requests those code fields and stores each one on `charge_details.statute`. `Charges` stays the description text, so the no-DOB fallback key does not change. A blank code stays `""`. A published `0` stays `0`. A code with no description is kept and does not invent a charge title. Address, city and ZIP stay off the query. `Booking_Number`, `Bond_Amount` and `Status` stay `""` because the layer does not publish them. Health stays `unverified`.
+
+### Tests
+- `tests/test_fl_miami_dade_charge_codes.py` (on the CI list) loads `tests/fixtures/fl_miami_dade_charge_codes.json`, a synthetic feature list, and checks the codes, a published `0`, a code with no description, the unchanged fallback key, and a same-person merge.
+
 ## [Unreleased] — 2026-12-02 (Direct Hetzner FastAPI endpoints for ElevenLabs ID photo capture)
 
 ### Added
