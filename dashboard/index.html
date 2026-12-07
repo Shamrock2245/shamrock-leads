@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="/sl-multi-state.css?v=2">
   <link rel="stylesheet" href="/sl-premium.css?v=3">
   <link rel="stylesheet" href="/sl-enrichment.css?v=1">
-  <link rel="stylesheet" href="/sl-osint.css?v=4">
+  <link rel="stylesheet" href="/sl-osint.css?v=5">
   <link rel="stylesheet" href="/sl-palantir.css?v=6">
   <link rel="stylesheet" href="/sl-alpr.css?v=2">
   <link rel="stylesheet" href="/sl-bond-intelligence.css?v=5">
@@ -6011,8 +6011,13 @@
               <input type="text" id="osintPlate" maxlength="10" placeholder="ABC1234" title="Have I Been Flocked: public Flock LE search audit logs" autocomplete="off" />
             </div>
             <div class="osint-field" id="osintImageUrlField">
-              <label>Evidence Image URL (ExifTool)</label>
-              <input type="url" id="osintImageUrl" placeholder="https://.../photo.jpg" title="Extracts GPS coordinates, camera model, and timestamps via ExifTool" />
+              <label for="osintImageUrl">Evidence Image (URL or Upload · ExifTool)</label>
+              <input type="url" id="osintImageUrl" placeholder="https://.../photo.jpg" title="Extracts GPS coordinates, camera model, and timestamps via ExifTool" autocorrect="off" autocapitalize="none" spellcheck="false" />
+              <div class="osint-upload-inline-row">
+                <input type="file" id="osintScanImageFile" name="scan_exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
+                <label for="osintScanImageFile" class="osint-upload-inline-btn">📤 Upload Photo</label>
+                <div id="osintScanFilePreview" class="osint-upload-inline-chip" hidden></div>
+              </div>
             </div>
           </div>
 
@@ -6131,8 +6136,8 @@
         <div class="osint-card-title">🧪 Single-Engine Quick Test</div>
         <div class="osint-form-row">
           <div class="osint-field">
-            <label>Engine</label>
-            <select id="osintTestEngineSelect">
+            <label for="osintTestEngineSelect">Engine</label>
+            <select id="osintTestEngineSelect" name="engine" onchange="SLOSINT.onTestEngineChange()">
               <option value="tookie">🚀 Tookie-OSINT V4 (Username Sweep)</option>
               <option value="sherlock">🔎 Sherlock (Username Cross-Check)</option>
               <option value="maigret">🕵️ Maigret (Deep Username + Bio)</option>
@@ -6149,12 +6154,26 @@
             </select>
           </div>
           <div class="osint-field">
-            <label>Test Input Target (Username / Phone / Image URL)</label>
-            <input type="text" id="osintTestTargetInput" placeholder="e.g. jsmith239 or +12395550100" />
+            <label for="osintTestTargetInput" id="osintTestTargetLabel">Test Input Target (Username / Phone / Image URL)</label>
+            <input type="text" id="osintTestTargetInput" name="target" placeholder="e.g. jsmith239 or +12395550100" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
         </div>
-        <button class="osint-scan-btn" onclick="SLOSINT.runSingleEngineTest()" style="margin-top:8px">⚡ Run Single Engine Diagnostic</button>
-        <div id="osintTestResultBox" style="margin-top:12px;display:none;background:var(--osint-bg);border:1px solid var(--osint-border);padding:12px;border-radius:6px;font-family:monospace;font-size:0.72rem;color:var(--osint-text);max-height:300px;overflow-y:auto"></div>
+        <div id="osintTestImageUploadWrap" class="osint-upload-wrap" hidden>
+          <div class="osint-upload-dropzone" id="osintTestDropzone">
+            <input type="file" id="osintTestImageFile" name="exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
+            <label for="osintTestImageFile" class="osint-upload-trigger">
+              <span class="osint-upload-icon" aria-hidden="true">📤</span>
+              <span class="osint-upload-copy">
+                <strong>Upload Evidence Image for ExifTool</strong>
+                <span>Click to browse or drag &amp; drop (JPG, PNG, HEIC, WebP, TIFF, RAW, PDF, MP4 · max 20 MB)</span>
+              </span>
+            </label>
+            <div id="osintTestFilePreview" class="osint-upload-preview" hidden></div>
+          </div>
+          <div class="osint-upload-hint">Upload a photo directly, or paste a direct HTTP/HTTPS image URL in the field above.</div>
+        </div>
+        <button type="button" class="osint-scan-btn" id="osintTestRunBtn" onclick="SLOSINT.runSingleEngineTest()" style="margin-top:8px">⚡ Run Single Engine Diagnostic</button>
+        <div id="osintTestResultBox" role="status" aria-live="polite" style="margin-top:12px;display:none;background:var(--osint-bg);border:1px solid var(--osint-border);padding:12px;border-radius:6px;font-family:monospace;font-size:0.72rem;color:var(--osint-text);max-height:540px;overflow-y:auto"></div>
       </div>
     </div><!-- end osintSubtabViewEngines -->
 
@@ -6164,13 +6183,26 @@
         <!-- Left: Image EXIF Inspector -->
         <div class="osint-card">
           <div class="osint-card-title">🔍 Image EXIF Metadata &amp; GPS Extractor</div>
-          <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px">Extract camera fingerprints, timestamp, and GPS coordinates from evidence photos using ExifTool.</p>
-          <div class="osint-field" style="margin-bottom:12px">
-            <label>Image URL</label>
-            <input type="url" id="osintExifUrlInput" placeholder="https://example.com/photo.jpg" />
+          <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px">Upload an evidence photo or enter a direct image URL to extract camera fingerprints, timestamps, software, and GPS coordinates via ExifTool.</p>
+          <div class="osint-upload-wrap" style="margin-bottom:12px">
+            <div class="osint-upload-dropzone" id="osintExifDropzone">
+              <input type="file" id="osintExifImageFile" name="geo_exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
+              <label for="osintExifImageFile" class="osint-upload-trigger">
+                <span class="osint-upload-icon" aria-hidden="true">📤</span>
+                <span class="osint-upload-copy">
+                  <strong>Upload Image File</strong>
+                  <span>Click or drag &amp; drop (JPG, PNG, HEIC, WebP, TIFF, RAW · max 20 MB)</span>
+                </span>
+              </label>
+              <div id="osintExifFilePreview" class="osint-upload-preview" hidden></div>
+            </div>
           </div>
-          <button class="osint-scan-btn" onclick="SLOSINT.analyzeExifUrl()">📸 Analyze EXIF Metadata</button>
-          <div id="osintExifOutput" style="margin-top:14px;display:none"></div>
+          <div class="osint-field" style="margin-bottom:12px">
+            <label for="osintExifUrlInput">Or Image URL</label>
+            <input type="url" id="osintExifUrlInput" name="exif_url" placeholder="https://example.com/photo.jpg" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <button type="button" class="osint-scan-btn" id="osintExifAnalyzeBtn" onclick="SLOSINT.analyzeExifUrl()">📸 Analyze EXIF Metadata</button>
+          <div id="osintExifOutput" role="status" aria-live="polite" style="margin-top:14px;display:none"></div>
         </div>
 
         <!-- Right: Geo-Points Grid -->
@@ -6646,7 +6678,7 @@
 <script defer src="/sl-social.js?v=2"></script>
 <script defer src="/sl-enrichment.js?v=1"></script>
 <script defer src="/sl-tasks.js?v=3"></script>
-<script defer src="/sl-osint.js?v=10"></script>
+<script defer src="/sl-osint.js?v=11"></script>
 <script defer src="/sl-palantir.js?v=6"></script>
 <script defer src="/sl-alpr.js?v=3"></script>
 <script defer src="/sl-paperwork.js?v=6"></script>

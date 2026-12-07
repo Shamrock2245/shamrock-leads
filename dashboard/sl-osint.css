@@ -957,10 +957,350 @@
   background: rgba(56, 189, 248, 0.25);
 }
 
+/* ── ExifTool Image Upload Dropzone & Report ───────────────────────── */
+.osint-sr-only {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.osint-upload-wrap {
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.osint-upload-dropzone {
+  position: relative;
+  border: 1.5px dashed rgba(88, 166, 255, 0.45);
+  border-radius: var(--osint-radius-sm);
+  background: rgba(13, 17, 23, 0.85);
+  transition: var(--osint-transition);
+}
+
+.osint-upload-dropzone:hover,
+.osint-upload-dropzone.drag-over {
+  border-color: var(--osint-accent);
+  background: rgba(0, 200, 83, 0.08);
+}
+
+.osint-upload-dropzone:focus-within {
+  outline: 2px solid var(--osint-border-focus);
+  outline-offset: 2px;
+  border-color: var(--osint-border-focus);
+}
+
+.osint-upload-trigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  min-height: 52px;
+  cursor: pointer;
+  color: var(--osint-text);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.osint-upload-icon {
+  font-size: 1.3rem;
+  flex-shrink: 0;
+}
+
+.osint-upload-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.osint-upload-copy strong {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--osint-text);
+}
+
+.osint-upload-copy span {
+  font-size: 0.67rem;
+  color: var(--osint-muted);
+}
+
+.osint-upload-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--osint-border);
+  background: rgba(22, 27, 34, 0.85);
+  border-radius: 0 0 var(--osint-radius-sm) var(--osint-radius-sm);
+}
+
+.osint-upload-preview[hidden],
+.osint-upload-wrap[hidden],
+.osint-upload-inline-chip[hidden] {
+  display: none;
+}
+
+.osint-upload-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--osint-border);
+  background: #060b14;
+  flex-shrink: 0;
+}
+
+.osint-upload-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.osint-upload-name {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--osint-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.osint-upload-size {
+  font-size: 0.65rem;
+  color: var(--osint-muted);
+}
+
+.osint-upload-clear-btn {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 81, 73, 0.4);
+  background: rgba(248, 81, 73, 0.12);
+  color: #fca5a5;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.osint-upload-clear-btn:hover {
+  background: rgba(248, 81, 73, 0.25);
+}
+
+.osint-upload-hint {
+  font-size: 0.66rem;
+  color: var(--osint-muted);
+  margin-top: 5px;
+}
+
+.osint-upload-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+
+.osint-upload-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  min-height: 32px;
+  border-radius: 6px;
+  border: 1px dashed rgba(88, 166, 255, 0.5);
+  background: rgba(88, 166, 255, 0.08);
+  color: #7dd3fc !important;
+  font-size: 0.68rem !important;
+  font-weight: 600 !important;
+  text-transform: none !important;
+  cursor: pointer;
+  transition: var(--osint-transition);
+}
+
+.osint-upload-inline-btn:hover {
+  border-color: var(--osint-accent);
+  background: rgba(0, 200, 83, 0.12);
+  color: var(--osint-accent) !important;
+}
+
+.osint-upload-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 200, 83, 0.4);
+  background: rgba(0, 200, 83, 0.1);
+  color: var(--osint-accent);
+  font-size: 0.67rem;
+  max-width: 100%;
+}
+
+.osint-upload-inline-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.osint-upload-inline-chip button {
+  background: none;
+  border: none;
+  color: #fca5a5;
+  cursor: pointer;
+  font-size: 0.72rem;
+  padding: 0 2px;
+}
+
+/* ── Structured EXIF Analysis Output ──────────────────────────────── */
+.osint-exif-report {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--osint-text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.osint-exif-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--osint-border);
+}
+
+.osint-exif-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--osint-accent);
+}
+
+.osint-exif-badge {
+  font-size: 0.66rem;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(88, 166, 255, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(88, 166, 255, 0.3);
+}
+
+.osint-exif-gps-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 200, 83, 0.1);
+  border: 1px solid rgba(0, 200, 83, 0.35);
+}
+
+.osint-exif-gps-card.no-gps {
+  background: rgba(210, 153, 34, 0.08);
+  border-color: rgba(210, 153, 34, 0.3);
+}
+
+.osint-exif-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.osint-exif-kv {
+  background: var(--osint-card);
+  border: 1px solid var(--osint-border);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
+.osint-exif-kv-label {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  color: var(--osint-muted);
+  letter-spacing: 0.3px;
+}
+
+.osint-exif-kv-val {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--osint-text);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.osint-exif-tags-wrap {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--osint-border);
+  border-radius: 6px;
+  background: rgba(6, 11, 20, 0.7);
+}
+
+.osint-exif-tags-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+}
+
+.osint-exif-tags-table th,
+.osint-exif-tags-table td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(48, 54, 61, 0.6);
+  vertical-align: top;
+}
+
+.osint-exif-tags-table th {
+  color: #7dd3fc;
+  font-weight: 600;
+  width: 36%;
+  word-break: break-word;
+}
+
+.osint-exif-tags-table td {
+  color: var(--osint-text);
+  word-break: break-word;
+}
+
+.osint-exif-raw-details summary {
+  cursor: pointer;
+  font-size: 0.68rem;
+  color: var(--osint-muted);
+  user-select: none;
+}
+
+.osint-exif-raw-details pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: #060b14;
+  border: 1px solid var(--osint-border);
+  font-size: 0.66rem;
+  overflow-x: auto;
+  max-height: 200px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 768px) {
   .osint-scan-btn,
   .osint-playbook-btn,
-  .osint-subtab-btn {
+  .osint-subtab-btn,
+  .osint-upload-trigger,
+  .osint-upload-clear-btn {
     min-height: 44px;
   }
   .osint-field input,

@@ -113,6 +113,14 @@ class OSINTScanRequest(BaseModel):
         None,
         description="Evidence photo URL for ExifTool GPS & camera metadata extraction",
     )
+    image_b64: Optional[str] = Field(
+        None,
+        description="Base64-encoded uploaded evidence image for ExifTool (transient; never stored in MongoDB)",
+    )
+    image_filename: Optional[str] = Field(
+        None,
+        description="Original filename for an uploaded evidence image (sanitized basename)",
+    )
     dob: Optional[str] = Field(None, description="Date of birth (YYYY-MM-DD)")
 
     # Engine selection — list of engines to run

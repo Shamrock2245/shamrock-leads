@@ -279,6 +279,22 @@ class OSINTService:
         if req.license_plate and str(req.license_plate).strip() and "hibf" not in engines_list:
             engines_list.append("hibf")
 
+        if (
+            (req.image_url and str(req.image_url).strip())
+            or (req.image_b64 and str(req.image_b64).strip())
+        ) and "exiftool" not in engines_list:
+            engines_list.append("exiftool")
+
+        safe_image_filename = None
+        if req.image_filename:
+            safe_image_filename = os.path.basename(str(req.image_filename).replace("\\", "/")).strip()[:120] or None
+        approx_image_bytes = None
+        if req.image_b64:
+            raw_b64 = str(req.image_b64).strip()
+            if raw_b64.startswith("data:") and "," in raw_b64:
+                raw_b64 = raw_b64.split(",", 1)[1].strip()
+            approx_image_bytes = int(len(raw_b64) * 3 / 4)
+
         # Build progress dict
         progress = {}
         for engine in engines_list:
@@ -304,6 +320,9 @@ class OSINTService:
                 "phone": req.phone,
                 "license_plate": req.license_plate,
                 "image_url": req.image_url,
+                "image_uploaded": bool(req.image_b64),
+                "image_filename": safe_image_filename,
+                "image_size_bytes": approx_image_bytes,
                 "full_name": req.full_name,
                 "dob": req.dob,
                 "deep_scan": req.deep_scan,
@@ -343,6 +362,7 @@ class OSINTService:
                 "scan_id": scan_id,
                 "engines": engines_list,
                 "deep_scan": req.deep_scan,
+                "has_uploaded_image": bool(req.image_b64),
             },
             actor=actor,
             actor_type="admin",
@@ -375,6 +395,8 @@ class OSINTService:
                 "phone": req.phone,
                 "license_plate": req.license_plate,
                 "image_url": getattr(req, "image_url", None),
+                "image_b64": getattr(req, "image_b64", None),
+                "image_filename": getattr(req, "image_filename", None),
                 "deep_scan": req.deep_scan,
                 "engines": engines_list,
                 "second_opinion": req.second_opinion,

@@ -114,6 +114,7 @@ def build_osint_report(doc: Dict[str, Any]) -> Dict[str, Any]:
     for label, key in (
         ("Full name", "full_name"), ("Date of birth", "dob"), ("Email", "email"),
         ("Phone", "phone"), ("License plate", "license_plate"), ("Photo URL", "image_url"),
+        ("Uploaded photo", "image_filename"),
     ):
         if params.get(key):
             inputs.append([label, _norm(params[key])])

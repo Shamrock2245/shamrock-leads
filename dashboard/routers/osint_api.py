@@ -29,17 +29,22 @@ Endpoints:
 """
 from __future__ import annotations
 
+import base64
 import logging
 import os
-from typing import Optional
+import re
+from pathlib import Path
+from typing import List, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from dashboard.auth.pin_middleware import session_is_admin
 from dashboard.models.osint import (
+    EngineType,
     FindingRelevanceUpdate,
     OSINTScanRequest,
+    SubjectType,
     TrapeSessionRequest,
 )
 from dashboard.services.osint_service import get_osint_service
@@ -50,6 +55,37 @@ router = APIRouter(prefix="/api/osint", tags=["osint"])
 
 OSINT_ADMIN_KEY = os.getenv("OSINT_ADMIN_KEY") or os.getenv("DASHBOARD_PIN", "")
 DASHBOARD_PIN = os.getenv("DASHBOARD_PIN", "")
+
+_EXIF_MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB cap
+_EXIF_ALLOWED_EXTS = {
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+    ".heic", ".heif", ".avif", ".dng", ".cr2", ".cr3", ".nef", ".arw",
+    ".orf", ".rw2", ".raf", ".pdf", ".mp4", ".mov", ".m4v", ".3gp",
+}
+_EXIF_ALLOWED_MIME_PREFIXES = ("image/", "video/mp4", "video/quicktime", "application/pdf")
+
+
+def _sanitize_upload_filename(filename: Optional[str]) -> str:
+    raw = Path(str(filename or "evidence_image.jpg").replace("\\", "/")).name
+    cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", raw).strip()
+    return cleaned[:120] or "evidence_image.jpg"
+
+
+def _validate_exif_upload(filename: str, content_type: Optional[str]) -> None:
+    ext = Path(filename).suffix.lower()
+    ctype = (content_type or "").split(";", 1)[0].strip().lower()
+    if ctype == "image/svg+xml" or ext == ".svg":
+        raise HTTPException(
+            status_code=400,
+            detail="SVG files are not supported for EXIF analysis. Upload a raster photo (JPG, PNG, HEIC, WebP, TIFF, RAW) or PDF/MP4.",
+        )
+    ext_ok = ext in _EXIF_ALLOWED_EXTS
+    mime_ok = any(ctype.startswith(p) for p in _EXIF_ALLOWED_MIME_PREFIXES)
+    if not (ext_ok or mime_ok):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type for ExifTool. Upload an image (JPG, PNG, HEIC, WebP, TIFF, RAW), PDF, or MP4/MOV.",
+        )
 
 
 # ── Admin Guard ───────────────────────────────────────────────────────────────
@@ -134,12 +170,18 @@ async def initiate_scan(
     # Validate at least one search identifier (plate-only and photo-only scans are valid)
     has_identifier = any([
         body.full_name, body.usernames, body.email, body.phone,
-        body.license_plate, body.image_url,
+        body.license_plate, body.image_url, body.image_b64,
     ])
     if not has_identifier:
         raise HTTPException(
             status_code=422,
-            detail="At least one identifier required: full_name, usernames, email, phone, license_plate, or image_url.",
+            detail="At least one identifier required: full_name, usernames, email, phone, license_plate, image_url, or uploaded image.",
+        )
+
+    if body.image_b64 and len(body.image_b64) > int(_EXIF_MAX_UPLOAD_BYTES * 1.4) + 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded image exceeds the 20 MB limit.",
         )
 
     svc = get_osint_service()
@@ -161,6 +203,108 @@ async def initiate_scan(
         "status": "running",
         "engines": [e.value for e in body.engines],
         "message": f"Scan initiated. Poll GET /api/osint/scan/{scan_id} for results.",
+    }
+
+
+@router.post("/scan/upload", summary="Upload an evidence image and initiate OSINT / ExifTool scan")
+async def initiate_scan_with_image_upload(
+    request: Request,
+    file: UploadFile = File(...),
+    subject_type: str = Form("defendant"),
+    subject_id: Optional[str] = Form(None),
+    full_name: Optional[str] = Form(None),
+    usernames: Optional[str] = Form(None),
+    email: Optional[str] = Form(None),
+    phone: Optional[str] = Form(None),
+    license_plate: Optional[str] = Form(None),
+    engines: Optional[str] = Form("exiftool"),
+    deep_scan: bool = Form(False),
+    second_opinion: bool = Form(False),
+    top_sites: Optional[int] = Form(None),
+    derive_usernames: bool = Form(True),
+    notes: Optional[str] = Form(None),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """
+    Accept a multipart evidence image upload and dispatch an asynchronous OSINT scan
+    with ExifTool (plus any additional requested engines). Raw bytes are forwarded
+    transiently to osint-worker and are never stored in MongoDB.
+    """
+    _require_admin(request, x_admin_key, x_admin_token)
+
+    safe_name = _sanitize_upload_filename(file.filename)
+    _validate_exif_upload(safe_name, file.content_type)
+
+    raw_bytes = await file.read(_EXIF_MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(raw_bytes) > _EXIF_MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded image exceeds the 20 MB limit.",
+        )
+
+    try:
+        subj_type_enum = SubjectType(subject_type.strip().lower())
+    except ValueError:
+        subj_type_enum = SubjectType.defendant
+
+    parsed_engines: List[EngineType] = []
+    for raw_eng in (engines or "exiftool").split(","):
+        tok = raw_eng.strip().lower()
+        if not tok:
+            continue
+        try:
+            eng_enum = EngineType(tok)
+            if eng_enum not in parsed_engines:
+                parsed_engines.append(eng_enum)
+        except ValueError:
+            continue
+    if EngineType.exiftool not in parsed_engines:
+        parsed_engines.append(EngineType.exiftool)
+
+    parsed_usernames = [u.strip() for u in (usernames or "").split(",") if u.strip()]
+
+    scan_req = OSINTScanRequest(
+        subject_type=subj_type_enum,
+        subject_id=(subject_id or "").strip() or None,
+        full_name=(full_name or "").strip() or None,
+        usernames=parsed_usernames,
+        email=(email or "").strip() or None,
+        phone=(phone or "").strip() or None,
+        license_plate=(license_plate or "").strip() or None,
+        image_b64=base64.b64encode(raw_bytes).decode("ascii"),
+        image_filename=safe_name,
+        engines=parsed_engines,
+        deep_scan=deep_scan,
+        second_opinion=second_opinion,
+        top_sites=top_sites,
+        derive_usernames=derive_usernames,
+        notes=(notes or "").strip() or f"Uploaded image EXIF analysis ({safe_name})",
+    )
+
+    svc = get_osint_service()
+    probe = svc.probe_tools()
+    if not probe.get("ready_for_scans"):
+        raise HTTPException(
+            status_code=503,
+            detail="No OSINT engines available on worker (ready_for_scans=false).",
+        )
+
+    try:
+        scan_id = await svc.run_scan(scan_req, actor="admin")
+    except Exception as exc:
+        log.error("Failed to initiate OSINT image upload scan: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Scan initiation failed: {exc}") from exc
+
+    return {
+        "scan_id": scan_id,
+        "status": "running",
+        "engines": [e.value for e in parsed_engines],
+        "filename": safe_name,
+        "size_bytes": len(raw_bytes),
+        "message": f"Image uploaded and scan initiated. Poll GET /api/osint/scan/{scan_id} for results.",
     }
 
 

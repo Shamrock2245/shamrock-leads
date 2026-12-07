@@ -81,6 +81,8 @@ class ScanRequestV2(BaseModel):
     phone: Optional[str] = None
     license_plate: Optional[str] = None
     image_url: Optional[str] = None
+    image_b64: Optional[str] = None
+    image_filename: Optional[str] = None
     deep_scan: bool = False
     top_sites: Optional[int] = Field(None, ge=20, le=1500)
     derive_usernames: bool = True
@@ -180,7 +182,15 @@ async def scan_v2(
     """
     _check_key(x_worker_key)
 
-    if not any([body.full_name, body.usernames, body.email, body.phone, body.license_plate, body.image_url]):
+    if not any([
+        body.full_name,
+        body.usernames,
+        body.email,
+        body.phone,
+        body.license_plate,
+        body.image_url,
+        body.image_b64,
+    ]):
         raise HTTPException(status_code=422, detail="At least one identifier required")
 
     valid_engines = {
@@ -209,9 +219,9 @@ async def scan_v2(
     )
 
     log.info(
-        "v2 scan start engines=%s deep=%s top_sites=%s users=%d email=%s phone=%s plate=%s img=%s",
+        "v2 scan start engines=%s deep=%s top_sites=%s users=%d email=%s phone=%s plate=%s img=%s img_upload=%s",
         engines, body.deep_scan, body.top_sites, len(candidates), bool(body.email), bool(body.phone),
-        bool(body.license_plate), bool(body.image_url),
+        bool(body.license_plate), bool(body.image_url), bool(body.image_b64),
     )
 
     result = await execute_scan_v2(
@@ -223,6 +233,8 @@ async def scan_v2(
         engines=engines,
         license_plate=body.license_plate,
         image_url=body.image_url,
+        image_b64=body.image_b64,
+        image_filename=body.image_filename,
         top_sites=body.top_sites,
     )
     return result

@@ -19,6 +19,13 @@
   let _activeSubtab = 'scan';
   let _accountFilter = { source: 'all', category: 'all' };
   let _selectedEngines = new Set(['maigret']);
+  let _testImageFile = null;
+  let _testImageThumbUrl = null;
+  let _exifImageFile = null;
+  let _exifImageThumbUrl = null;
+  let _scanImageFile = null;
+  let _testPollTimer = null;
+  let _exifPollTimer = null;
 
   // ── Public API ─────────────────────────────────────────────────────
   window.SLOSINT = {
@@ -30,6 +37,10 @@
     toggleEngine,
     switchTab,
     switchSubtab,
+    onTestEngineChange,
+    clearTestImage,
+    clearExifImage,
+    clearScanImage,
     runSingleEngineTest,
     analyzeExifUrl,
     createTrapeSession,
@@ -59,6 +70,17 @@
     const h = { 'Content-Type': 'application/json' };
     if (ADMIN_KEY) h['X-Admin-Key'] = ADMIN_KEY;
     return h;
+  };
+  const authHeaders = () => {
+    const h = {};
+    if (ADMIN_KEY) h['X-Admin-Key'] = ADMIN_KEY;
+    return h;
+  };
+  const _formatBytes = (bytes) => {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
   // ── Init ───────────────────────────────────────────────────────────
@@ -115,6 +137,26 @@
       imgInput.addEventListener('input', _debounce(() => _updateAdaptiveFields(), 300));
       imgInput.addEventListener('change', () => _updateAdaptiveFields());
     }
+    const testEngineSel = $('osintTestEngineSelect');
+    if (testEngineSel) {
+      testEngineSel.addEventListener('change', () => onTestEngineChange());
+    }
+    _bindImageDropzone({
+      inputId: 'osintTestImageFile',
+      dropzoneId: 'osintTestDropzone',
+      onFile: (file) => _setTestImageFile(file),
+    });
+    _bindImageDropzone({
+      inputId: 'osintExifImageFile',
+      dropzoneId: 'osintExifDropzone',
+      onFile: (file) => _setExifImageFile(file),
+    });
+    _bindImageDropzone({
+      inputId: 'osintScanImageFile',
+      dropzoneId: null,
+      onFile: (file) => _setScanImageFile(file),
+    });
+    onTestEngineChange();
     ['osintFullName', 'osintTopSites', 'osintDeepScan', 'osintSecondOpinion', 'osintDeriveUsernames'].forEach(id => {
       const el = $(id);
       if (el) {
@@ -365,7 +407,7 @@
       }
       if (phone && phone.replace(/\D/g, '').length >= 10) ['ignorant', 'spiderfoot'].forEach(e => _selectedEngines.add(e));
       if (plate) _selectedEngines.add('hibf');
-      if (img) _selectedEngines.add('exiftool');
+      if (img || _scanImageFile) _selectedEngines.add('exiftool');
       if (!_selectedEngines.size) _selectedEngines.add('maigret');
       toast('Armed Full Skip-Trace engines for filled identifiers', 'success');
     } else if (mode === 'alias') {
@@ -384,7 +426,8 @@
       toast('Armed HIBF Flock Plate Audit', 'success');
     } else if (mode === 'photo') {
       _selectedEngines = new Set(['exiftool']);
-      toast('Armed ExifTool GPS & Metadata Extractor', 'success');
+      toast('Armed ExifTool GPS & Metadata Extractor — upload a photo or paste an image URL', 'success');
+      $('osintImageUrlField')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     _updateEngineChips();
     _updateCliPreview();
@@ -422,9 +465,187 @@
     const sel = $('osintTestEngineSelect');
     if (sel) {
       sel.value = engine;
+      onTestEngineChange();
       sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      $('osintTestTargetInput')?.focus();
+      if (engine === 'exiftool') {
+        $('osintTestImageFile')?.focus();
+      } else {
+        $('osintTestTargetInput')?.focus();
+      }
     }
+  }
+
+  function _bindImageDropzone({ inputId, dropzoneId, onFile }) {
+    const input = $(inputId);
+    if (input) {
+      input.addEventListener('change', () => {
+        const f = input.files && input.files[0];
+        if (f) onFile(f);
+      });
+    }
+    const dz = dropzoneId ? $(dropzoneId) : null;
+    if (dz) {
+      ['dragenter', 'dragover'].forEach(evt => {
+        dz.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.add('drag-over');
+        });
+      });
+      ['dragleave', 'drop'].forEach(evt => {
+        dz.addEventListener(evt, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.remove('drag-over');
+        });
+      });
+      dz.addEventListener('drop', (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (f) onFile(f);
+      });
+      dz.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const item of items) {
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) {
+              e.preventDefault();
+              onFile(f);
+              break;
+            }
+          }
+        }
+      });
+    }
+  }
+
+  function _validateSelectedImageFile(file) {
+    if (!file) return false;
+    const maxBytes = 20 * 1024 * 1024;
+    if (file.size === 0) {
+      toast('Selected file is empty', 'error');
+      return false;
+    }
+    if (file.size > maxBytes) {
+      toast('Image exceeds the 20 MB upload limit', 'error');
+      return false;
+    }
+    if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
+      toast('SVG files are not supported for EXIF analysis. Choose a photo (JPG, PNG, HEIC, WebP, TIFF, RAW) or PDF/MP4.', 'error');
+      return false;
+    }
+    return true;
+  }
+
+  function _renderUploadPreview(previewId, file, thumbUrl, clearFnName) {
+    const el = $(previewId);
+    if (!el) return;
+    if (!file) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const thumbHtml = thumbUrl
+      ? `<img src="${thumbUrl}" alt="Selected image preview" class="osint-upload-thumb" />`
+      : `<div class="osint-upload-thumb" style="display:flex;align-items:center;justify-content:center;font-size:1.1rem">🖼️</div>`;
+    el.hidden = false;
+    el.innerHTML = `${thumbHtml}
+      <div class="osint-upload-meta">
+        <span class="osint-upload-name" title="${_esc(file.name)}">${_esc(file.name)}</span>
+        <span class="osint-upload-size">${_formatBytes(file.size)}${file.type ? ' · ' + _esc(file.type) : ''}</span>
+      </div>
+      <button type="button" class="osint-upload-clear-btn" onclick="SLOSINT.${clearFnName}()">✕ Remove</button>`;
+  }
+
+  function _setTestImageFile(file) {
+    if (!_validateSelectedImageFile(file)) return;
+    if (_testImageThumbUrl) { URL.revokeObjectURL(_testImageThumbUrl); _testImageThumbUrl = null; }
+    _testImageFile = file;
+    if ((file.type || '').startsWith('image/')) {
+      _testImageThumbUrl = URL.createObjectURL(file);
+    }
+    _renderUploadPreview('osintTestFilePreview', _testImageFile, _testImageThumbUrl, 'clearTestImage');
+  }
+
+  function clearTestImage() {
+    _testImageFile = null;
+    if (_testImageThumbUrl) { URL.revokeObjectURL(_testImageThumbUrl); _testImageThumbUrl = null; }
+    const input = $('osintTestImageFile');
+    if (input) input.value = '';
+    _renderUploadPreview('osintTestFilePreview', null, null, 'clearTestImage');
+  }
+
+  function _setExifImageFile(file) {
+    if (!_validateSelectedImageFile(file)) return;
+    if (_exifImageThumbUrl) { URL.revokeObjectURL(_exifImageThumbUrl); _exifImageThumbUrl = null; }
+    _exifImageFile = file;
+    if ((file.type || '').startsWith('image/')) {
+      _exifImageThumbUrl = URL.createObjectURL(file);
+    }
+    _renderUploadPreview('osintExifFilePreview', _exifImageFile, _exifImageThumbUrl, 'clearExifImage');
+  }
+
+  function clearExifImage() {
+    _exifImageFile = null;
+    if (_exifImageThumbUrl) { URL.revokeObjectURL(_exifImageThumbUrl); _exifImageThumbUrl = null; }
+    const input = $('osintExifImageFile');
+    if (input) input.value = '';
+    _renderUploadPreview('osintExifFilePreview', null, null, 'clearExifImage');
+  }
+
+  function _setScanImageFile(file) {
+    if (!_validateSelectedImageFile(file)) return;
+    _scanImageFile = file;
+    const chip = $('osintScanFilePreview');
+    if (chip) {
+      chip.hidden = false;
+      chip.innerHTML = `<span title="${_esc(file.name)}">📎 ${_esc(file.name)} (${_formatBytes(file.size)})</span>
+        <button type="button" aria-label="Remove uploaded photo" onclick="SLOSINT.clearScanImage()">✕</button>`;
+    }
+    if (!_selectedEngines.has('exiftool')) {
+      _selectedEngines.add('exiftool');
+      _updateEngineChips();
+    }
+    _updateCliPreview();
+  }
+
+  function clearScanImage() {
+    _scanImageFile = null;
+    const input = $('osintScanImageFile');
+    if (input) input.value = '';
+    const chip = $('osintScanFilePreview');
+    if (chip) {
+      chip.hidden = true;
+      chip.innerHTML = '';
+    }
+    _updateCliPreview();
+  }
+
+  function onTestEngineChange() {
+    const engine = $('osintTestEngineSelect')?.value || 'tookie';
+    const label = $('osintTestTargetLabel');
+    const input = $('osintTestTargetInput');
+    const uploadWrap = $('osintTestImageUploadWrap');
+    const isExif = engine === 'exiftool';
+
+    if (uploadWrap) uploadWrap.hidden = !isExif;
+
+    const hints = {
+      exiftool: ['Image URL (Optional if Image Uploaded Below)', 'https://.../photo.jpg (or upload image below)'],
+      ignorant: ['Target Phone Number', 'e.g. +12395550100'],
+      holehe: ['Target Email Address', 'e.g. subject@email.com'],
+      ghunt: ['Target Google Email Address', 'e.g. subject@gmail.com'],
+      h8mail: ['Target Email Address', 'e.g. subject@email.com'],
+      hibf: ['Target License Plate', 'e.g. ABC1234'],
+      toutatis: ['Instagram Username / Handle', 'e.g. jsmith239'],
+      instaloader: ['Instagram Username / Handle', 'e.g. jsmith239'],
+    };
+    const [lblText, placeholder] = hints[engine] || [
+      'Test Input Target (Username / Phone / Email / URL)',
+      'e.g. jsmith239 or +12395550100',
+    ];
+    if (label) label.textContent = lblText;
+    if (input) input.placeholder = placeholder;
   }
 
   function _updateCliPreview() {
@@ -434,7 +655,7 @@
     const email = ($('osintEmail')?.value || '').trim() || '<email>';
     const phone = ($('osintPhone')?.value || '').trim() || '<phone>';
     const plate = ($('osintPlate')?.value || '').trim() || '<plate>';
-    const img = ($('osintImageUrl')?.value || '').trim() || '<image_url>';
+    const img = _scanImageFile ? _scanImageFile.name : (($('osintImageUrl')?.value || '').trim() || '<image_url_or_upload>');
     const deep = $('osintDeepScan')?.checked || false;
     const topSites = $('osintTopSites')?.value || (deep ? '800' : '80');
     // Mirrors the argv built in osint-worker/runners.py. Engines marked "module"
@@ -525,6 +746,7 @@
       const data = await r.json();
       _scans = data.scans || [];
       _renderScanList();
+      _renderGeoPointsList();
     } catch (e) {
       console.warn('Failed to load scans:', e);
     }
@@ -544,7 +766,7 @@
 
     container.innerHTML = _scans.map(scan => {
       const id = scan._id;
-      const name = scan.full_name || (scan.scan_params?.email || scan.scan_params?.usernames?.[0] || 'Ad-Hoc Subject');
+      const name = scan.full_name || (scan.scan_params?.email || scan.scan_params?.usernames?.[0] || scan.scan_params?.image_filename || 'Ad-Hoc Subject');
       const engines = (scan.engines_requested || []).join(', ');
       const status = scan.status || 'unknown';
       const count = scan.total_accounts || 0;
@@ -586,8 +808,8 @@
     const deriveUsernames = $('osintDeriveUsernames') ? $('osintDeriveUsernames').checked : true;
     const notes = $('osintNotes')?.value?.trim() || null;
 
-    if (!fullName && !usernames.length && !email && !phone && !licensePlate && !imageUrl) {
-      toast('At least one identifier required (name, username, email, phone, plate, or image URL)', 'error');
+    if (!fullName && !usernames.length && !email && !phone && !licensePlate && !imageUrl && !_scanImageFile) {
+      toast('At least one identifier required (name, username, email, phone, plate, or image)', 'error');
       return;
     }
 
@@ -596,33 +818,61 @@
     }
 
     const engines = Array.from(_selectedEngines);
+    if (_scanImageFile && !engines.includes('exiftool')) {
+      engines.push('exiftool');
+    }
 
     btn.disabled = true;
     btn.classList.add('running');
     btn.textContent = '⟳ Scanning...';
 
     try {
-      const r = await fetch(`${API}/api/osint/scan`, {
-        method: 'POST',
-        headers: headers(),
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          subject_type: subjectType,
-          subject_id: subjectId,
-          full_name: fullName || null,
-          usernames: usernames.length ? usernames : null,
-          email,
-          phone,
-          license_plate: licensePlate,
-          image_url: imageUrl,
-          engines,
-          deep_scan: deepScan,
-          second_opinion: secondOpinion,
-          top_sites: topSites,
-          derive_usernames: deriveUsernames,
-          notes,
-        }),
-      });
+      let r;
+      if (_scanImageFile) {
+        const fd = new FormData();
+        fd.append('file', _scanImageFile);
+        fd.append('subject_type', subjectType);
+        fd.append('subject_id', subjectId);
+        if (fullName) fd.append('full_name', fullName);
+        if (usernames.length) fd.append('usernames', usernames.join(','));
+        if (email) fd.append('email', email);
+        if (phone) fd.append('phone', phone);
+        if (licensePlate) fd.append('license_plate', licensePlate);
+        fd.append('engines', engines.join(','));
+        fd.append('deep_scan', String(deepScan));
+        fd.append('second_opinion', String(secondOpinion));
+        if (topSites !== null) fd.append('top_sites', String(topSites));
+        fd.append('derive_usernames', String(deriveUsernames));
+        if (notes) fd.append('notes', notes);
+        r = await fetch(`${API}/api/osint/scan/upload`, {
+          method: 'POST',
+          headers: authHeaders(),
+          credentials: 'same-origin',
+          body: fd,
+        });
+      } else {
+        r = await fetch(`${API}/api/osint/scan`, {
+          method: 'POST',
+          headers: headers(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            subject_type: subjectType,
+            subject_id: subjectId,
+            full_name: fullName || null,
+            usernames: usernames.length ? usernames : null,
+            email,
+            phone,
+            license_plate: licensePlate,
+            image_url: imageUrl,
+            engines,
+            deep_scan: deepScan,
+            second_opinion: secondOpinion,
+            top_sites: topSites,
+            derive_usernames: deriveUsernames,
+            notes,
+          }),
+        });
+      }
 
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
@@ -854,6 +1104,13 @@
         </div>`;
       }
       html += `</div>`;
+    }
+
+    // ExifTool metadata card when EXIF analysis ran
+    if (scan.tool_results && scan.tool_results.exiftool) {
+      html += `<div style="margin-top:12px;padding:12px;border-radius:8px;background:var(--osint-bg);border:1px solid var(--osint-border)">
+        ${_renderExifResultHtml(scan, { includeRawDetails: false })}
+      </div>`;
     }
 
     // AI Summary
@@ -1226,9 +1483,155 @@
 
     if (subtab === 'engines') {
       _checkToolStatus();
+    } else if (subtab === 'geo') {
+      _renderGeoPointsList();
     } else if (subtab === 'trape') {
       _loadTrapeSessions();
     }
+  }
+
+  function _renderGeoPointsList() {
+    const container = $('osintGeoPointsList');
+    if (!container) return;
+
+    const points = [];
+    for (const scan of (_scans || [])) {
+      const subject = scan.full_name || scan.scan_params?.image_filename || scan.subject_id || 'Scan';
+      for (const pt of (scan.geo_points || [])) {
+        if (pt && pt.latitude != null && pt.longitude != null) {
+          points.push({ ...pt, scanId: scan._id, subject, createdAt: scan.created_at });
+        }
+      }
+    }
+
+    if (!points.length) {
+      container.innerHTML = `<div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No geolocation points discovered yet. Upload a GPS-tagged photo or run an OSINT scan to populate.</div></div>`;
+      return;
+    }
+
+    container.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">` + points.map(pt => {
+      const lat = Number(pt.latitude);
+      const lon = Number(pt.longitude);
+      const coords = (Number.isFinite(lat) && Number.isFinite(lon))
+        ? `${lat.toFixed(6)}, ${lon.toFixed(6)}`
+        : `${pt.latitude}, ${pt.longitude}`;
+      const mapUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${pt.latitude},${pt.longitude}`)}`;
+      return `<div class="osint-exif-gps-card">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:0.75rem;font-weight:700;color:var(--osint-accent)">📍 ${_esc(pt.label || coords)}</div>
+          <div style="font-size:0.68rem;color:var(--osint-text);margin-top:2px">${_esc(coords)} · <strong>${_esc(pt.subject)}</strong> <span style="color:var(--osint-muted)">(${_esc(pt.source || 'exiftool')})</span></div>
+          ${pt.context ? `<div style="font-size:0.66rem;color:var(--osint-muted);margin-top:2px">${_esc(pt.context)}</div>` : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          <a href="${mapUrl}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>
+          ${pt.scanId ? `<button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(pt.scanId)}')">🔎 Open</button>` : ''}
+        </div>
+      </div>`;
+    }).join('') + `</div>`;
+  }
+
+  // ── Structured EXIF Report Renderer ───────────────────────────────
+  function _renderExifResultHtml(scan, { includeRawDetails = true } = {}) {
+    const tr = scan?.tool_results?.exiftool || {};
+    const meta = tr.metadata || {};
+    const gps = tr.gps || (scan?.geo_points?.[0] ? {
+      latitude: scan.geo_points[0].latitude,
+      longitude: scan.geo_points[0].longitude,
+    } : null);
+    const address = tr.address || scan?.geo_points?.[0]?.label || null;
+    const exifTags = tr.exif || {};
+    const tagEntries = Object.entries(exifTags).filter(([, v]) => v !== null && v !== undefined && v !== '');
+    const errMsg = tr.error || scan?.progress?.exiftool?.error || scan?.error;
+
+    if (scan?.status === 'failed' || tr.ok === false) {
+      const rawBlock = includeRawDetails
+        ? `<details class="osint-exif-raw-details"><summary>View raw diagnostic JSON</summary><pre>${_esc(JSON.stringify(scan, null, 2))}</pre></details>`
+        : '';
+      return `<div class="osint-exif-report">
+        <div style="color:var(--osint-danger);font-weight:600">❌ ExifTool Error: ${_esc(errMsg || 'Analysis failed')}</div>
+        ${rawBlock}
+      </div>`;
+    }
+
+    const fileName = tr.file_name || meta.file_name || scan?.scan_params?.image_filename || scan?.scan_params?.image_url || 'Analyzed Image';
+    const camera = [meta.make, meta.model].filter(Boolean).join(' ') || '—';
+    const dims = (meta.image_width && meta.image_height)
+      ? `${meta.image_width} × ${meta.image_height}${meta.megapixels ? ` (${meta.megapixels} MP)` : ''}`
+      : '—';
+
+    let gpsHtml = '';
+    if (gps && gps.latitude != null && gps.longitude != null) {
+      const lat = Number(gps.latitude);
+      const lon = Number(gps.longitude);
+      const coords = (Number.isFinite(lat) && Number.isFinite(lon))
+        ? `${lat.toFixed(6)}, ${lon.toFixed(6)}`
+        : `${gps.latitude}, ${gps.longitude}`;
+      const mapUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${gps.latitude},${gps.longitude}`)}`;
+      gpsHtml = `<div class="osint-exif-gps-card">
+        <div>
+          <div style="font-size:0.74rem;font-weight:700;color:var(--osint-accent)">📍 GPS Coordinates Found: ${_esc(coords)}</div>
+          ${address ? `<div style="font-size:0.72rem;color:var(--osint-text);margin-top:2px">${_esc(address)}</div>` : ''}
+          ${gps.altitude != null ? `<div style="font-size:0.66rem;color:var(--osint-muted);margin-top:2px">Altitude: ${_esc(String(gps.altitude))}</div>` : ''}
+        </div>
+        <a href="${mapUrl}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Open in Maps</a>
+      </div>`;
+    } else {
+      gpsHtml = `<div class="osint-exif-gps-card no-gps">
+        <div style="font-size:0.72rem;color:var(--osint-warning)">📍 No embedded GPS coordinates found (social apps and screenshots often strip GPS EXIF).</div>
+      </div>`;
+    }
+
+    const summaryItems = [
+      ['Camera / Device', camera],
+      ['Lens', meta.lens_model || '—'],
+      ['Captured', meta.create_date || '—'],
+      ['Modified', meta.modify_date || '—'],
+      ['Software / App', meta.software || '—'],
+      ['Format / Size', [meta.file_type || meta.mime_type, meta.file_size].filter(Boolean).join(' · ') || '—'],
+      ['Dimensions', dims],
+      ['Author / Artist', meta.artist || meta.copyright || '—'],
+    ];
+
+    const summaryGrid = `<div class="osint-exif-summary-grid">${summaryItems.map(([k, v]) => `
+      <div class="osint-exif-kv">
+        <div class="osint-exif-kv-label">${_esc(k)}</div>
+        <div class="osint-exif-kv-val">${_esc(String(v))}</div>
+      </div>`).join('')}</div>`;
+
+    let tagsHtml = '';
+    if (tagEntries.length) {
+      tagsHtml = `<div style="font-size:0.7rem;font-weight:600;color:var(--osint-muted)">Extracted EXIF Tags (${tagEntries.length})</div>
+        <div class="osint-exif-tags-wrap">
+          <table class="osint-exif-tags-table">
+            <tbody>
+              ${tagEntries.map(([k, v]) => `<tr><th>${_esc(k)}</th><td>${_esc(typeof v === 'object' ? JSON.stringify(v) : String(v))}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    } else if ((scan?.entities || []).length) {
+      tagsHtml = `<div class="osint-exif-tags-wrap">
+        <table class="osint-exif-tags-table">
+          <tbody>
+            ${scan.entities.map(e => `<tr><th>${_esc(e.module || e.type)}</th><td>${_esc(e.value)}${e.context ? ' · ' + _esc(e.context) : ''}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    }
+
+    const rawDetails = includeRawDetails
+      ? `<details class="osint-exif-raw-details"><summary>View raw diagnostic JSON</summary><pre>${_esc(JSON.stringify(scan, null, 2))}</pre></details>`
+      : '';
+
+    return `<div class="osint-exif-report">
+      <div class="osint-exif-header">
+        <div class="osint-exif-title">🔍 ExifTool Analysis — ${_esc(fileName)}</div>
+        <span class="osint-exif-badge">${tagEntries.length} tags · ${scan?.total_entities || 0} findings</span>
+      </div>
+      ${gpsHtml}
+      ${summaryGrid}
+      ${tagsHtml}
+      ${rawDetails}
+    </div>`;
   }
 
   // ── Single-Engine Test Tool ────────────────────────────────────────
@@ -1236,47 +1639,81 @@
     const engine = $('osintTestEngineSelect')?.value || 'tookie';
     const target = ($('osintTestTargetInput')?.value || '').trim();
     const box = $('osintTestResultBox');
+    const runBtn = $('osintTestRunBtn');
+    const useUploadedImage = engine === 'exiftool' && !!_testImageFile;
 
-    if (!target) {
-      toast('Please enter a target username, phone number, or URL', 'error');
+    if (!useUploadedImage && !target) {
+      toast(
+        engine === 'exiftool'
+          ? 'Please upload an image file or enter an image HTTP/HTTPS URL for ExifTool'
+          : 'Please enter a target username, phone number, or URL',
+        'error'
+      );
+      return;
+    }
+    if (engine === 'exiftool' && !useUploadedImage && !/^https?:\/\//i.test(target)) {
+      toast('Enter a valid http(s):// image URL or upload an image file below', 'error');
       return;
     }
 
     if (box) {
       box.style.display = 'block';
-      box.textContent = `⏳ Running single-engine test for engine=${engine} target=${target}...`;
+      box.textContent = useUploadedImage
+        ? `⏳ Uploading ${_testImageFile.name} (${_formatBytes(_testImageFile.size)}) and running ExifTool...`
+        : `⏳ Running single-engine test for engine=${engine} target=${target}...`;
     }
+    if (runBtn) runBtn.disabled = true;
 
     try {
-      const isEmail = target.includes('@') && !target.startsWith('http');
-      const isPhone = !isEmail && target.replace(/\D/g, '').length >= 10;
-      const isUrl = target.startsWith('http://') || target.startsWith('https://');
-      const isPlate = engine === 'hibf' || (!isEmail && !isPhone && !isUrl && /^[A-Za-z0-9-]{2,8}$/.test(target) && /[0-9]/.test(target));
+      let r;
+      if (useUploadedImage) {
+        const fd = new FormData();
+        fd.append('file', _testImageFile);
+        fd.append('subject_type', 'defendant');
+        fd.append('subject_id', 'test_' + Date.now());
+        fd.append('full_name', `EXIF: ${_testImageFile.name}`);
+        fd.append('engines', 'exiftool');
+        fd.append('deep_scan', 'false');
+        fd.append('notes', `Diagnostic ExifTool upload (${_testImageFile.name})`);
 
-      const payload = {
-        subject_type: 'defendant',
-        subject_id: 'test_' + Date.now(),
-        full_name: 'Test Subject',
-        usernames: (!isPhone && !isUrl && !isEmail && !isPlate) ? [target] : null,
-        phone: (isPhone || engine === 'ignorant') ? target : null,
-        email: (isEmail || engine === 'holehe' || engine === 'ghunt' || engine === 'h8mail') ? target : null,
-        image_url: (isUrl || engine === 'exiftool') ? target : null,
-        license_plate: (isPlate || engine === 'hibf') ? target : null,
-        engines: [engine],
-        deep_scan: false,
-        notes: `Diagnostic test for ${engine}`,
-      };
+        r = await fetch(`${API}/api/osint/scan/upload`, {
+          method: 'POST',
+          headers: authHeaders(),
+          credentials: 'same-origin',
+          body: fd,
+        });
+      } else {
+        const isEmail = target.includes('@') && !target.startsWith('http');
+        const isPhone = !isEmail && target.replace(/\D/g, '').length >= 10;
+        const isUrl = target.startsWith('http://') || target.startsWith('https://');
+        const isPlate = engine === 'hibf' || (!isEmail && !isPhone && !isUrl && /^[A-Za-z0-9-]{2,8}$/.test(target) && /[0-9]/.test(target));
 
-      const r = await fetch(`${API}/api/osint/scan`, {
-        method: 'POST',
-        headers: headers(),
-        credentials: 'same-origin',
-        body: JSON.stringify(payload),
-      });
+        const payload = {
+          subject_type: 'defendant',
+          subject_id: 'test_' + Date.now(),
+          full_name: 'Test Subject',
+          usernames: (!isPhone && !isUrl && !isEmail && !isPlate) ? [target] : null,
+          phone: (isPhone || engine === 'ignorant') ? target : null,
+          email: (isEmail || engine === 'holehe' || engine === 'ghunt' || engine === 'h8mail') ? target : null,
+          image_url: (isUrl || engine === 'exiftool') ? target : null,
+          license_plate: (isPlate || engine === 'hibf') ? target : null,
+          engines: [engine],
+          deep_scan: false,
+          notes: `Diagnostic test for ${engine}`,
+        };
+
+        r = await fetch(`${API}/api/osint/scan`, {
+          method: 'POST',
+          headers: headers(),
+          credentials: 'same-origin',
+          body: JSON.stringify(payload),
+        });
+      }
 
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
         if (box) box.textContent = `❌ Error starting scan: ${err.detail || r.statusText}`;
+        if (runBtn) runBtn.disabled = false;
         return;
       }
 
@@ -1286,29 +1723,48 @@
       if (box) box.textContent = `⚡ Scan initiated (${scanId}). Polling worker for results...`;
 
       // Poll until complete
+      if (_testPollTimer) { clearInterval(_testPollTimer); _testPollTimer = null; }
       let attempts = 0;
-      const pollTimer = setInterval(async () => {
+      _testPollTimer = setInterval(async () => {
         attempts++;
         try {
           const res = await fetch(`${API}/api/osint/scan/${scanId}`, { headers: headers(), credentials: 'same-origin' });
           if (!res.ok) return;
           const scan = await res.json();
-          if (['completed', 'failed', 'partial'].includes(scan.status) || attempts > 20) {
-            clearInterval(pollTimer);
+          const done = ['completed', 'failed', 'partial'].includes(scan.status);
+          if (done || attempts >= 20) {
+            clearInterval(_testPollTimer);
+            _testPollTimer = null;
+            if (runBtn) runBtn.disabled = false;
             if (box) {
-              box.textContent = JSON.stringify(scan, null, 2);
+              if (!done) {
+                box.textContent = `⏳ Scan ${scanId} is still running on the worker (${scan.status}). Open it in Scan History shortly to view results.`;
+              } else if (engine === 'exiftool') {
+                box.innerHTML = _renderExifResultHtml(scan, { includeRawDetails: true });
+              } else {
+                box.textContent = JSON.stringify(scan, null, 2);
+              }
             }
-            toast(`Diagnostic test for ${engine} complete (${scan.total_accounts || 0} accounts found)`, 'success');
+            if (done && engine === 'exiftool') {
+              const tags = scan?.tool_results?.exiftool?.tag_count || 0;
+              toast(`ExifTool analysis complete (${tags} EXIF tags extracted)`, scan.status === 'failed' ? 'error' : 'success');
+              load();
+            } else if (done) {
+              toast(`Diagnostic test for ${engine} complete (${scan.total_accounts || 0} accounts found)`, 'success');
+            }
           } else if (box) {
             box.textContent = `⟳ Running ${engine} (${scan.status})... attempt ${attempts}/20`;
           }
         } catch (e) {
-          clearInterval(pollTimer);
+          clearInterval(_testPollTimer);
+          _testPollTimer = null;
+          if (runBtn) runBtn.disabled = false;
           if (box) box.textContent = `❌ Error polling diagnostic scan: ${e.message}`;
         }
       }, 2500);
 
     } catch (e) {
+      if (runBtn) runBtn.disabled = false;
       if (box) box.textContent = `❌ Network error: ${e.message}`;
     }
   }
@@ -1317,65 +1773,94 @@
   async function analyzeExifUrl() {
     const url = ($('osintExifUrlInput')?.value || '').trim();
     const box = $('osintExifOutput');
+    const btn = $('osintExifAnalyzeBtn');
+    const useUploadedImage = !!_exifImageFile;
 
-    if (!url || !url.startsWith('http')) {
-      toast('Please enter a valid image HTTP/HTTPS URL', 'error');
+    if (!useUploadedImage && (!url || !/^https?:\/\//i.test(url))) {
+      toast('Please upload an image file or enter a valid HTTP/HTTPS image URL', 'error');
       return;
     }
 
     if (box) {
       box.style.display = 'block';
-      box.innerHTML = `<div style="font-size:0.75rem;color:var(--osint-muted)">⏳ Analyzing EXIF metadata via ExifTool...</div>`;
+      box.innerHTML = `<div style="font-size:0.75rem;color:var(--osint-muted)">⏳ ${useUploadedImage ? `Uploading ${_esc(_exifImageFile.name)} and analyzing` : 'Analyzing'} EXIF metadata via ExifTool...</div>`;
     }
+    if (btn) btn.disabled = true;
 
     try {
-      const payload = {
-        subject_type: 'defendant',
-        subject_id: 'exif_' + Date.now(),
-        email: url, // image URL passed in email context
-        engines: ['exiftool'],
-      };
+      let r;
+      if (useUploadedImage) {
+        const fd = new FormData();
+        fd.append('file', _exifImageFile);
+        fd.append('subject_type', 'defendant');
+        fd.append('subject_id', 'exif_' + Date.now());
+        fd.append('full_name', `EXIF: ${_exifImageFile.name}`);
+        fd.append('engines', 'exiftool');
+        fd.append('notes', `Geo/EXIF upload (${_exifImageFile.name})`);
 
-      const r = await fetch(`${API}/api/osint/scan`, {
-        method: 'POST',
-        headers: headers(),
-        credentials: 'same-origin',
-        body: JSON.stringify(payload),
-      });
+        r = await fetch(`${API}/api/osint/scan/upload`, {
+          method: 'POST',
+          headers: authHeaders(),
+          credentials: 'same-origin',
+          body: fd,
+        });
+      } else {
+        const payload = {
+          subject_type: 'defendant',
+          subject_id: 'exif_' + Date.now(),
+          image_url: url,
+          engines: ['exiftool'],
+          notes: 'Geo/EXIF URL analysis',
+        };
+
+        r = await fetch(`${API}/api/osint/scan`, {
+          method: 'POST',
+          headers: headers(),
+          credentials: 'same-origin',
+          body: JSON.stringify(payload),
+        });
+      }
 
       if (!r.ok) {
-        if (box) box.innerHTML = `<div style="color:var(--osint-danger)">EXIF analysis request failed (${r.status})</div>`;
+        const err = await r.json().catch(() => ({}));
+        if (btn) btn.disabled = false;
+        if (box) box.innerHTML = `<div style="color:var(--osint-danger)">EXIF analysis request failed: ${_esc(err.detail || r.statusText)}</div>`;
         return;
       }
 
       const data = await r.json();
       const scanId = data.scan_id;
 
+      if (_exifPollTimer) { clearInterval(_exifPollTimer); _exifPollTimer = null; }
       let attempts = 0;
-      const pollTimer = setInterval(async () => {
+      _exifPollTimer = setInterval(async () => {
         attempts++;
         try {
           const res = await fetch(`${API}/api/osint/scan/${scanId}`, { headers: headers(), credentials: 'same-origin' });
           if (!res.ok) return;
           const scan = await res.json();
-          if (['completed', 'failed', 'partial'].includes(scan.status) || attempts > 15) {
-            clearInterval(pollTimer);
+          const done = ['completed', 'failed', 'partial'].includes(scan.status);
+          if (done || attempts >= 20) {
+            clearInterval(_exifPollTimer);
+            _exifPollTimer = null;
+            if (btn) btn.disabled = false;
             if (box) {
-              const entities = scan.entities || [];
-              if (entities.length) {
-                box.innerHTML = `<div style="font-size:0.75rem;font-weight:600;color:var(--osint-accent);margin-bottom:8px">EXIF Metadata Discovered:</div>` +
-                  entities.map(e => `<div style="font-size:0.68rem;padding:4px 0;border-bottom:1px solid var(--osint-border)"><strong>${_esc(e.type)}:</strong> ${_esc(e.value)}</div>`).join('');
-              } else {
-                box.innerHTML = `<div style="font-size:0.75rem;color:var(--osint-muted)">No EXIF metadata found in target image.</div>`;
-              }
+              box.innerHTML = done
+                ? _renderExifResultHtml(scan, { includeRawDetails: true })
+                : `<div style="font-size:0.74rem;color:var(--osint-warning)">⏳ EXIF scan ${_esc(scanId)} is still running on the worker. Check Scan History shortly.</div>`;
             }
+            load();
           }
         } catch (e) {
-          clearInterval(pollTimer);
+          clearInterval(_exifPollTimer);
+          _exifPollTimer = null;
+          if (btn) btn.disabled = false;
+          if (box) box.innerHTML = `<div style="color:var(--osint-danger)">Error polling EXIF scan: ${_esc(e.message)}</div>`;
         }
       }, 2000);
     } catch (e) {
-      if (box) box.innerHTML = `<div style="color:var(--osint-danger)">Network error: ${e.message}</div>`;
+      if (btn) btn.disabled = false;
+      if (box) box.innerHTML = `<div style="color:var(--osint-danger)">Network error: ${_esc(e.message)}</div>`;
     }
   }
 

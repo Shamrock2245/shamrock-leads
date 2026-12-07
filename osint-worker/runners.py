@@ -2470,16 +2470,82 @@ async def run_instaloader(usernames: List[str]) -> Dict[str, Any]:
         return result_meta
 
 
-async def run_exiftool(image_url_or_path: str) -> Dict[str, Any]:
+_EXIF_ALLOWED_EXTS = {
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+    ".heic", ".heif", ".avif", ".dng", ".cr2", ".cr3", ".nef", ".arw",
+    ".orf", ".rw2", ".raf", ".pdf", ".mp4", ".mov", ".m4v", ".3gp",
+}
+_EXIF_MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB cap
+_EXIF_INTERNAL_KEYS = {"SourceFile", "Directory", "FilePermissions", "FileName"}
+
+
+def _safe_exif_suffix(filename_or_url: Optional[str], default: str = ".img") -> str:
+    """Return an allowlisted file extension for temporary ExifTool analysis."""
+    raw = str(filename_or_url or "").strip()
+    if not raw:
+        return default
+    # Strip query string / fragment if URL
+    raw = raw.split("?", 1)[0].split("#", 1)[0]
+    ext = Path(raw).suffix.lower()
+    if ext in _EXIF_ALLOWED_EXTS:
+        return ext
+    return default
+
+
+def _safe_exif_basename(filename: Optional[str]) -> Optional[str]:
+    """Return a sanitized basename (no path separators) or None."""
+    raw = str(filename or "").strip()
+    if not raw:
+        return None
+    name = Path(raw.replace("\\", "/")).name
+    cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", name).strip()
+    return cleaned[:120] or None
+
+
+def _decode_image_b64(image_b64: str) -> bytes:
+    """Decode base64 image payload (with optional data-URI prefix) enforcing size cap."""
+    raw = str(image_b64 or "").strip()
+    if not raw:
+        raise ValueError("empty image payload")
+    if raw.startswith("data:") and "," in raw:
+        raw = raw.split(",", 1)[1].strip()
+    # Fast pre-check before allocating decoded buffer (~4/3 expansion)
+    if len(raw) > int(_EXIF_MAX_IMAGE_BYTES * 1.4) + 1024:
+        raise ValueError("uploaded image exceeds 20 MB limit")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except Exception:
+        # Fallback for whitespace-wrapped base64
+        compact = "".join(raw.split())
+        try:
+            data = base64.b64decode(compact, validate=True)
+        except Exception as exc:
+            raise ValueError("invalid base64 image payload") from exc
+    if not data:
+        raise ValueError("uploaded image is empty")
+    if len(data) > _EXIF_MAX_IMAGE_BYTES:
+        raise ValueError("uploaded image exceeds 20 MB limit")
+    return data
+
+
+async def run_exiftool(
+    image_url_or_path: Optional[str] = None,
+    *,
+    image_bytes: Optional[bytes] = None,
+    image_filename: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Run ExifTool image metadata & GPS geolocation extraction.
+    Accepts either raw uploaded bytes (`image_bytes`) or an HTTP(S) URL / local path.
     Automatically resolves GPS coordinates to a physical address via OpenStreetMap Nominatim.
     """
+    safe_name = _safe_exif_basename(image_filename)
     result_meta: Dict[str, Any] = {
         "tool": "exiftool",
         "ok": False,
         "error": None,
         "warning": None,
+        "file_name": safe_name,
         "raw": {},
         "metadata": {},
         "gps": None,
@@ -2491,18 +2557,41 @@ async def run_exiftool(image_url_or_path: str) -> Dict[str, Any]:
         result_meta["error"] = "exiftool binary not installed"
         return result_meta
 
-    if not image_url_or_path:
-        result_meta["error"] = "no image URL or file path provided"
+    if image_bytes is None and not image_url_or_path:
+        result_meta["error"] = "no image file or URL provided"
         return result_meta
 
     tmp_path = None
-    target_file = image_url_or_path
-    if image_url_or_path.startswith(("http://", "https://")):
+    target_file = image_url_or_path or ""
+
+    if image_bytes is not None:
+        if len(image_bytes) == 0:
+            result_meta["error"] = "uploaded image is empty"
+            return result_meta
+        if len(image_bytes) > _EXIF_MAX_IMAGE_BYTES:
+            result_meta["error"] = "uploaded image exceeds 20 MB limit"
+            return result_meta
+        suffix = _safe_exif_suffix(safe_name, default=".img")
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+        try:
+            tmp.write(image_bytes)
+            tmp.close()
+            tmp_path = tmp.name
+            target_file = tmp_path
+        except Exception as exc:
+            tmp.close()
+            result_meta["error"] = f"failed to stage uploaded image: {exc}"
+            return result_meta
+    elif target_file.startswith(("http://", "https://")):
         try:
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-                resp = await client.get(image_url_or_path)
+                resp = await client.get(target_file)
                 resp.raise_for_status()
-                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
+                if len(resp.content) > _EXIF_MAX_IMAGE_BYTES:
+                    result_meta["error"] = "downloaded image exceeds 20 MB limit"
+                    return result_meta
+                suffix = _safe_exif_suffix(target_file, default=".jpg")
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
                 tmp.write(resp.content)
                 tmp.close()
                 tmp_path = tmp.name
@@ -2517,15 +2606,35 @@ async def run_exiftool(image_url_or_path: str) -> Dict[str, Any]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20.0)
         stdout_s = (stdout or b"").decode("utf-8", errors="replace")
 
         if not stdout_s.strip():
-            result_meta["error"] = "exiftool returned empty output"
+            err_s = (stderr or b"").decode("utf-8", errors="replace").strip()
+            result_meta["error"] = err_s[:240] or "exiftool returned empty output"
             return result_meta
 
         parsed = json.loads(stdout_s)
-        meta = parsed[0] if isinstance(parsed, list) and len(parsed) > 0 else {}
+        raw_meta = parsed[0] if isinstance(parsed, list) and len(parsed) > 0 else {}
+        if not isinstance(raw_meta, dict):
+            raw_meta = {}
+
+        # ExifTool emits {"SourceFile": "...", "Error": "Unknown file type"} on corrupt/unreadable files
+        exif_err = raw_meta.get("Error")
+        if exif_err:
+            non_err_keys = [
+                k for k in raw_meta.keys()
+                if k not in _EXIF_INTERNAL_KEYS and k not in {"Error", "ExifToolVersion"}
+            ]
+            if not non_err_keys or proc.returncode not in (0, None):
+                result_meta["error"] = f"ExifTool could not read image: {exif_err}"
+                return result_meta
+            result_meta["warning"] = str(exif_err)
+
+        # Remove internal worker temp paths from exposed EXIF tags
+        meta = {k: v for k, v in raw_meta.items() if k not in _EXIF_INTERNAL_KEYS}
+        if safe_name:
+            meta["UploadedFileName"] = safe_name
 
         gps_data = None
         address = None
@@ -2551,12 +2660,22 @@ async def run_exiftool(image_url_or_path: str) -> Dict[str, Any]:
             "ok": True,
             "raw": meta,
             "metadata": {
+                "file_name": safe_name,
+                "file_type": meta.get("FileType"),
+                "mime_type": meta.get("MIMEType"),
+                "file_size": meta.get("FileSize"),
                 "make": meta.get("Make"),
                 "model": meta.get("Model"),
-                "create_date": meta.get("CreateDate") or meta.get("DateTimeOriginal"),
-                "software": meta.get("Software"),
+                "lens_model": meta.get("LensModel") or meta.get("LensID"),
+                "create_date": meta.get("DateTimeOriginal") or meta.get("CreateDate") or meta.get("MediaCreateDate"),
+                "modify_date": meta.get("ModifyDate") or meta.get("FileModifyDate"),
+                "software": meta.get("Software") or meta.get("CreatorTool"),
+                "artist": meta.get("Artist") or meta.get("Creator") or meta.get("Author"),
+                "copyright": meta.get("Copyright"),
                 "image_width": meta.get("ImageWidth"),
                 "image_height": meta.get("ImageHeight"),
+                "megapixels": meta.get("Megapixels"),
+                "orientation": meta.get("Orientation"),
             },
             "gps": gps_data,
             "address": address,
@@ -3332,6 +3451,8 @@ async def execute_scan_v2(
     engines: List[str],
     license_plate: Optional[str] = None,
     image_url: Optional[str] = None,
+    image_b64: Optional[str] = None,
+    image_filename: Optional[str] = None,
     top_sites: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
@@ -3472,17 +3593,34 @@ async def execute_scan_v2(
                     progress[engine]["status"] = "skipped"
                     progress[engine]["error"] = "No usernames for instaloader"
             elif engine == "exiftool":
-                target_img = (
-                    image_url.strip()
-                    if (image_url and str(image_url).strip().startswith(("http://", "https://")))
-                    else (email if (email and email.startswith(("http://", "https://"))) else None)
-                )
-                if target_img:
-                    tasks.append(run_exiftool(target_img))
-                    task_map.append(engine)
+                if image_b64 and str(image_b64).strip():
+                    try:
+                        img_bytes = _decode_image_b64(str(image_b64))
+                    except ValueError as exc:
+                        progress[engine]["status"] = "failed"
+                        progress[engine]["error"] = str(exc)
+                        error_parts.append(f"exiftool: {exc}")
+                        tool_results[engine] = {"ok": False, "error": str(exc)}
+                    else:
+                        tasks.append(
+                            run_exiftool(
+                                image_bytes=img_bytes,
+                                image_filename=image_filename,
+                            )
+                        )
+                        task_map.append(engine)
                 else:
-                    progress[engine]["status"] = "skipped"
-                    progress[engine]["error"] = "No image URL provided for exiftool"
+                    target_img = (
+                        image_url.strip()
+                        if (image_url and str(image_url).strip().startswith(("http://", "https://")))
+                        else (email if (email and email.startswith(("http://", "https://"))) else None)
+                    )
+                    if target_img:
+                        tasks.append(run_exiftool(target_img))
+                        task_map.append(engine)
+                    else:
+                        progress[engine]["status"] = "skipped"
+                        progress[engine]["error"] = "No image file or URL provided for exiftool"
             else:
                 progress[engine]["status"] = "skipped"
                 progress[engine]["error"] = f"No valid input for {engine}"
@@ -3563,11 +3701,23 @@ async def execute_scan_v2(
         raw_outputs[engine] = result.get("raw") or {}
 
         # ExifTool returns GPS / camera metadata instead of accounts/entities.
-        # Surface it so the report and recovery dossier can show it.
+        # Surface it so the report, quick test, Geo/EXIF inspector, and recovery dossier can show it.
         if engine == "exiftool" and ok:
             gps = result.get("gps") or {}
             addr = result.get("address")
             meta = result.get("metadata") or {}
+            raw_exif = result.get("raw") or {}
+            safe_exif: Dict[str, Any] = {}
+            if isinstance(raw_exif, dict):
+                for k, v in list(raw_exif.items())[:250]:
+                    if k in _EXIF_INTERNAL_KEYS:
+                        continue
+                    if isinstance(v, str) and len(v) > 500:
+                        safe_exif[k] = v[:500] + "…"
+                    else:
+                        safe_exif[k] = v
+
+            added_entities = 0
             try:
                 lat = float(gps.get("latitude")) if gps.get("latitude") is not None else None
                 lon = float(gps.get("longitude")) if gps.get("longitude") is not None else None
@@ -3591,17 +3741,80 @@ async def execute_scan_v2(
                     "confidence": "high",
                     "context": f"Photo GPS {lat:.6f}, {lon:.6f}",
                 })
+                added_entities += 1
             device = " ".join(str(v) for v in (meta.get("make"), meta.get("model")) if v)
             if device:
+                lens = meta.get("lens_model")
+                ctx_parts = []
+                if meta.get("create_date"):
+                    ctx_parts.append(f"Taken {meta.get('create_date')}")
+                if lens:
+                    ctx_parts.append(f"Lens: {lens}")
                 all_entities.append({
                     "type": "other",
                     "value": f"Camera: {device}",
                     "source": "exiftool",
                     "module": "camera",
                     "confidence": "high",
-                    "context": f"Taken {meta.get('create_date')}" if meta.get("create_date") else None,
+                    "context": " · ".join(ctx_parts) if ctx_parts else None,
                 })
-            progress[engine]["entities_found"] = progress[engine].get("entities_found", 0) + (1 if lat is not None else 0) + (1 if device else 0)
+                added_entities += 1
+            if meta.get("create_date"):
+                all_entities.append({
+                    "type": "other",
+                    "value": f"Captured: {meta['create_date']}",
+                    "source": "exiftool",
+                    "module": "timestamp",
+                    "confidence": "high",
+                    "context": f"Modified: {meta['modify_date']}" if meta.get("modify_date") else None,
+                })
+                added_entities += 1
+            if meta.get("software"):
+                all_entities.append({
+                    "type": "other",
+                    "value": f"Software: {meta['software']}",
+                    "source": "exiftool",
+                    "module": "software",
+                    "confidence": "medium",
+                    "context": None,
+                })
+                added_entities += 1
+            if meta.get("artist"):
+                all_entities.append({
+                    "type": "name",
+                    "value": str(meta["artist"]),
+                    "source": "exiftool",
+                    "module": "author",
+                    "confidence": "medium",
+                    "context": "EXIF Artist / Author tag",
+                })
+                added_entities += 1
+            w, h = meta.get("image_width"), meta.get("image_height")
+            ftype = meta.get("file_type") or meta.get("mime_type")
+            if (w and h) or ftype:
+                dims = f"{w}×{h}" if (w and h) else ""
+                summary_val = " · ".join(p for p in (ftype, dims, meta.get("file_size")) if p)
+                if summary_val:
+                    all_entities.append({
+                        "type": "other",
+                        "value": f"File: {summary_val}",
+                        "source": "exiftool",
+                        "module": "file_info",
+                        "confidence": "high",
+                        "context": meta.get("file_name"),
+                    })
+                    added_entities += 1
+
+            progress[engine]["entities_found"] = progress[engine].get("entities_found", 0) + added_entities
+            tool_results[engine].update({
+                "entities": progress[engine]["entities_found"],
+                "file_name": result.get("file_name") or meta.get("file_name"),
+                "metadata": meta,
+                "gps": gps or None,
+                "address": addr,
+                "exif": safe_exif,
+                "tag_count": len(safe_exif),
+            })
 
     # Deduplicate accounts
     all_accounts = dedupe_accounts(all_accounts)
