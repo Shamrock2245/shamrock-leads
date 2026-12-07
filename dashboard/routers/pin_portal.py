@@ -40,11 +40,47 @@ class SendPinRequest(BaseModel):
     intake_id: Optional[str] = None
     role: Optional[str] = None
     intake_proof: Optional[str] = None
+    attribution: Optional[Dict[str, Any]] = None
 
 
 class VerifyPinRequest(BaseModel):
     phone: str
     pin: str
+
+
+_PORTAL_ATTR_KEYS = (
+    "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
+    "gclid", "fbclid", "msclkid", "wbraid", "gbraid",
+    "landing_path", "landing_county", "referrer_host", "source",
+)
+_ATTR_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+_ATTR_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_ATTR_PHONE_RE = re.compile(r"^\+?[\d\s().-]{10,}$")
+
+
+def _sanitize_portal_attribution(raw: Any) -> Dict[str, str]:
+    """Normalize allowlisted non-PII UTM / click-ID / landing context for PIN sessions."""
+    if not isinstance(raw, dict):
+        return {}
+    src = dict(raw)
+    if not src.get("landing_path") and src.get("landing_page"):
+        src["landing_path"] = src.get("landing_page")
+    out: Dict[str, str] = {}
+    for k in _PORTAL_ATTR_KEYS:
+        val = src.get(k)
+        if val is None or isinstance(val, (dict, list)):
+            continue
+        cleaned = "".join(ch for ch in str(val) if ord(ch) >= 32 and ord(ch) != 127).strip()
+        if not cleaned:
+            continue
+        if _ATTR_EMAIL_RE.search(cleaned) or _ATTR_SSN_RE.search(cleaned):
+            continue
+        if _ATTR_PHONE_RE.match(cleaned):
+            digits = "".join(ch for ch in cleaned if ch.isdigit())
+            if 10 <= len(digits) <= 15:
+                continue
+        out[k] = cleaned[:300 if k == "landing_path" else 128]
+    return out
 
 
 def _digits_phone(raw: str) -> str:
@@ -274,6 +310,9 @@ async def send_portal_pin(req: SendPinRequest):
         # Empty unless the server signed this launch. A raw channel is not stored.
         "intake_channel": consume_walk_in_proof(req.intake_proof or ""),
     }
+    clean_landing = _sanitize_portal_attribution(req.attribution)
+    if clean_landing:
+        pin_doc["landing"] = clean_landing
 
     await pins_col.update_one(
         {"phone": clean_phone},
@@ -1013,6 +1052,7 @@ async def _upsert_deferred_client_intake(
         "surety_id": None,
         "paperwork_packet_id": None,
         "paperwork_status": "intake_complete",
+        "landing": session.get("landing") if isinstance(session.get("landing"), dict) and session.get("landing") else None,
         "_raw": {
             "source": "wix_portal",
             "role": role,
@@ -3380,7 +3420,31 @@ async def get_portal_ui(request: Request):
         const SELF_SERVE_PREFILL = false;
         const WALK_IN_INTAKE_PROOF = "";
         const portalMem = { phone: '', sessionToken: '', pendingIdFile: null, signingLink: '', signingOpts: null, role: '', scanId: '', mode: '', caseId: '' };
-        const portalHints = { role: '', caseId: '', mode: '' };
+        const portalHints = { role: '', caseId: '', mode: '', attribution: {} };
+        const PORTAL_ATTR_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid', 'msclkid', 'wbraid', 'gbraid', 'landing_page', 'landing_county', 'source'];
+        function capturePortalAttribution(params) {
+            let stored = {};
+            try {
+                const raw = sessionStorage.getItem('sl_portal_attribution');
+                if (raw) stored = JSON.parse(raw) || {};
+            } catch (e) { stored = {}; }
+            const merged = Object.assign({}, stored);
+            for (let i = 0; i < PORTAL_ATTR_KEYS.length; i++) {
+                const k = PORTAL_ATTR_KEYS[i];
+                const v = params.get(k);
+                if (!v) continue;
+                const clean = String(v).replace(/[\\u0000-\\u001f\\u007f]/g, '').trim().slice(0, 128);
+                if (!clean || /[^\\s@]+@[^\\s@]+\\.[^\\s@]+/.test(clean) || /\\b\\d{3}-\\d{2}-\\d{4}\\b/.test(clean)) continue;
+                if ((k === 'landing_page' || k === 'landing_county') && merged[k]) continue;
+                merged[k] = clean;
+            }
+            portalHints.attribution = merged;
+            try {
+                if (Object.keys(merged).length > 0) {
+                    sessionStorage.setItem('sl_portal_attribution', JSON.stringify(merged));
+                }
+            } catch (e) {}
+        }
         try { ['sl_portal_phone', 'sl_indemnitor_scanned_profile', 'sl_portal_in_person'].forEach(k => localStorage.removeItem(k)); } catch (e) {}
 
         function isTabletOrTouch() {
@@ -3794,6 +3858,7 @@ async def get_portal_ui(request: Request):
 
         function checkUrlDirectLink() {
             const params = new URLSearchParams(window.location.search);
+            capturePortalAttribution(params);
             portalHints.role = params.get('role') || '';
             portalHints.caseId = params.get('case') || params.get('case_id') || '';
             portalHints.mode = (params.get('mode') || params.get('kiosk') || '').toLowerCase();
@@ -3930,10 +3995,14 @@ async def get_portal_ui(request: Request):
             statusEl.className = 'status';
             statusEl.textContent = 'Sending PIN via BlueBubbles...';
             try {
+                const pinBody = {phone: phone, intake_proof: WALK_IN_INTAKE_PROOF || ""};
+                if (portalHints.attribution && Object.keys(portalHints.attribution).length > 0) {
+                    pinBody.attribution = portalHints.attribution;
+                }
                 const r = await fetch('/api/portal/send-pin', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({phone: phone, intake_proof: WALK_IN_INTAKE_PROOF || ""})
+                    body: JSON.stringify(pinBody)
                 });
                 const d = await r.json();
                 if (d.success) {

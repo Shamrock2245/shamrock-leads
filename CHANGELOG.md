@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-07 (Wix + Paperwork attribution ingestion)
+
+### Added
+- **End-to-end non-PII UTM, click-ID, and landing-context capture** in `dashboard/services/wix_wizard_adapter.py` (`extract_landing`), `dashboard/routers/webhooks.py` (`/api/webhooks/wix-intake` wizard and flat payloads + `new_intake` event fields), and `dashboard/routers/pin_portal.py` (`sl_portal_attribution` session capture, `/api/portal/send-pin`, and deferred `intake_queue.landing` persistence).
+
+### Tests
+- `tests/test_attribution_intake.py` covers `extract_landing`, `/api/webhooks/wix-intake` wizard and legacy flat attribution storage, `/api/portal/send-pin` attribution sanitization, deferred `intake_queue` persistence, and `/api/portal/portal-ui` `sl_portal_attribution` JS presence.
+
 ## [Unreleased] — 2026-12-04 (Miami-Dade statute codes)
 
 ### Fixed

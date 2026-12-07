@@ -24,13 +24,70 @@ staff do at Write Bond.
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlparse
 
 DEFENDANT_FORM = "defendant_application"
 INDEMNITOR_FORM = "indemnitor_application"
 
 # Sensitive keys never copied into audit / ledger / Slack copies.
 SENSITIVE_KEYS = {"ssn", "IndSSN", "DefSSN", "defendantSSN", "indemnitorSSN"}
+
+_LANDING_KEYS = (
+    "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
+    "gclid", "fbclid", "msclkid", "wbraid", "gbraid",
+    "referrer_host", "landing_path", "landing_county", "county_hint", "page",
+)
+_EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_PHONE_ONLY_RE = re.compile(r"^\+?[\d\s().-]{10,}$")
+
+
+def _clean_attr_val(raw: Any, max_len: int = 128) -> str:
+    val = _s(raw)
+    if not val:
+        return ""
+    val = "".join(ch for ch in val if ord(ch) >= 32 and ord(ch) != 127).strip()
+    if not val:
+        return ""
+    if _EMAIL_RE.search(val) or _SSN_RE.search(val):
+        return ""
+    if _PHONE_ONLY_RE.match(val):
+        digits = "".join(ch for ch in val if ch.isdigit())
+        if 10 <= len(digits) <= 15:
+            return ""
+    return val[:max_len]
+
+
+def extract_landing(env: Dict[str, Any]) -> Dict[str, str]:
+    """Extract sanitized, non-PII UTM / click-ID / landing context."""
+    source = env if isinstance(env, dict) else {}
+    nested = _d(source.get("attribution"))
+    merged: Dict[str, Any] = {}
+    for k, v in nested.items():
+        merged[k] = v
+    for k in _LANDING_KEYS:
+        if source.get(k) not in (None, ""):
+            merged[k] = source[k]
+    if not merged.get("landing_path") and merged.get("landing_page"):
+        merged["landing_path"] = merged.get("landing_page")
+    if not merged.get("page") and source.get("pageUrl"):
+        raw_url = _s(source.get("pageUrl"))
+        if raw_url.startswith(("http://", "https://")):
+            merged["page"] = urlparse(raw_url).path or "/"
+        elif raw_url:
+            merged["page"] = raw_url.split("?", 1)[0].split("#", 1)[0]
+
+    landing: Dict[str, str] = {}
+    for k in _LANDING_KEYS:
+        max_len = 300 if k in ("landing_path", "page") else 128
+        cleaned = _clean_attr_val(merged.get(k), max_len=max_len)
+        if cleaned:
+            landing[k] = cleaned
+    if landing.get("landing_county") and not landing.get("county_hint"):
+        landing["county_hint"] = landing["landing_county"]
+    return landing
 
 
 def _s(v: Any) -> str:
@@ -205,7 +262,7 @@ def flatten(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         "role": role,
         "nonce": nonce,
         "application": redact(inner),
-        "landing": {k: _s(env.get(k)) for k in ("utm_source", "utm_medium", "utm_campaign", "county_hint", "page") if _s(env.get(k))},
+        "landing": extract_landing(env),
     }
     return out, meta
 

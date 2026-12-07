@@ -619,7 +619,11 @@ async def wix_intake_webhook(request: Request, api_key: str = Query(default=""))
         source_detail = f"wix_{meta['role']}_wizard"
     else:
         flat = data
-        extra = {"intake_source": "website"}
+        flat_landing = wiz.extract_landing(data)
+        extra = {
+            "intake_source": "website",
+            "landing": flat_landing or None,
+        }
         source_detail = "wix_legacy_flat"
     extra["source_detail"] = source_detail
 
@@ -672,14 +676,20 @@ async def wix_intake_webhook(request: Request, api_key: str = Query(default=""))
     # Real-time dashboard event — sl-core.js listens for 'new_intake'
     try:
         from dashboard.routers.events import publish_event
-        await publish_event("new_intake", {
+        landing_info = extra.get("landing") if isinstance(extra.get("landing"), dict) else {}
+        evt_payload = {
             "intake_id": intake_id,
             "defendant_name": (intake_doc or {}).get("defendant_name", ""),
             "county": (intake_doc or {}).get("defendant_county", ""),
             "booking_number": (intake_doc or {}).get("defendant_booking_number", ""),
             "source": "wix_webhook",
             "form_type": extra.get("form_type", ""),
-        })
+        }
+        if landing_info.get("utm_source"):
+            evt_payload["utm_source"] = landing_info["utm_source"]
+        if landing_info.get("utm_campaign"):
+            evt_payload["utm_campaign"] = landing_info["utm_campaign"]
+        await publish_event("new_intake", evt_payload)
     except Exception:
         pass
 
