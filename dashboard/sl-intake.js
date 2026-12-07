@@ -164,7 +164,7 @@ const SLIntake = (() => {
     const countySelect = document.getElementById('intakeCountyFilter');
     const selectedCounties = countySelect ? Array.from(countySelect.selectedOptions).map(o => o.value).filter(Boolean) : [];
     const tbody = document.getElementById('intakeQueueBody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="loading">Loading…</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="10" class="loading"><span class="spinner-sm" aria-hidden="true"></span></td></tr>';
 
     // Auto-populate Pull Arrests county dropdown (no-op if already populated)
     _populateCountySelect();
@@ -272,9 +272,23 @@ const SLIntake = (() => {
     if (!tbody) return;
 
     const statusFilter = document.getElementById('intakeStatusFilter')?.value;
+    const attrFilter = document.getElementById('intakeAttrFilter')?.value || '';
     const isDismissedView = statusFilter === 'dismissed';
 
-    const visibleItems = items.filter(item => isDismissedView || !_sessionDismissedIds.has(item.IntakeID));
+    const visibleItems = items.filter(item => {
+      if (!isDismissedView && _sessionDismissedIds.has(item.IntakeID)) return false;
+      if (!attrFilter) return true;
+      const l = item.Landing || {};
+      const hasAttr = Object.keys(l).length > 0;
+      if (attrFilter === 'attributed') return hasAttr;
+      if (attrFilter === 'paid_clicks') {
+        return ['gclid', 'wbraid', 'gbraid', 'fbclid', 'msclkid'].some(k => Boolean(_val(l[k])));
+      }
+      return true;
+    });
+
+    const meta = document.getElementById('intakeQueueMeta');
+    if (meta) meta.textContent = `${visibleItems.length} record${visibleItems.length !== 1 ? 's' : ''}`;
 
     if (!visibleItems.length) {
       tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px">No intakes found</td></tr>';
@@ -341,7 +355,7 @@ const SLIntake = (() => {
     const body = document.getElementById('intakeModalBody');
     if (!modal || !body) return;
 
-    body.innerHTML = '<p style="text-align:center;padding:24px;color:var(--muted)">Loading…</p>';
+    body.innerHTML = '<div style="text-align:center;padding:24px"><span class="spinner-sm" aria-hidden="true"></span></div>';
     modal.classList.add('active');
     modal.style.display = 'flex';
 
@@ -1127,6 +1141,7 @@ const SLIntake = (() => {
   // ── Public API ─────────────────────────────────────────────────────────────
   return {
     load,
+    applyAttributionFilter: () => _renderQueue(_queue),
     openProcess,
     writeBondFromIntake,
     runMatch,

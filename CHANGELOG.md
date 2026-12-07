@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-07 (Super CRM dashboard polish)
+
+### Fixed
+- **Eliminated synthetic heatmap values & duplicate analytics fetches (`dashboard/sl-analytics-apex.js`, `dashboard/sl-analytics.js`):** Replaced `Math.random()` in `_renderHeatmap` with real county × time-of-day counts from `GET /api/analytics/heatmap?days=...`, synced ApexCharts with `SLAnalytics.load(_currentDays)` without duplicate button hooks, checked `r.ok` before `.json()`, and escaped `surety` / `county` cells with `esc()`.
+- **UI/UX refinements (`dashboard/index.html`, `dashboard/sl-intake.js`, `dashboard/sl-active-bonds.js`, `dashboard/sl-health.js`):** Removed the conflicting `display:flex` on `#notifBadge`, aligned the default Revenue Intelligence button with `30d`, switched Revenue KPI grids to responsive `auto-fit`, added the Bond Desk `#intakeAttrFilter` dropdown (`All Channels` / `Attributed (UTM)` / `Paid Clicks`), guarded filter `Enter` handlers for IME composition, replaced bare `Loading…` labels with `.spinner-sm`, updated stale `'from SignNow'` Drive toast text, and bumped script cache-busters.
+
+### Tests
+- `tests/test_crm_dashboard_polish.py` (registered in CI).
+
 ## [Unreleased] — 2026-12-07 (Attribution ROI, Offline Ad Conversion Export & Client Error Monitoring)
 
 ### Added

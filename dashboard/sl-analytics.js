@@ -166,6 +166,9 @@
     renderCountyTable(countyRes);
     renderAttributionROI(attrRes);
     renderClientErrors(clientErrRes);
+    if (window.SLAnalyticsApex && window.SLAnalyticsApex.load) {
+      window.SLAnalyticsApex.load(_currentDays);
+    }
 
     if (failures === results.length) {
       if (errEl) {
@@ -397,7 +400,7 @@
       statsEl.innerHTML = surety.sureties.map((s, i) => `
         <div class="surety-stat-row">
           <span class="surety-dot" style="background:${colors[i % colors.length]}"></span>
-          <span class="surety-name">${s.surety}</span>
+          <span class="surety-name">${esc(s.surety)}</span>
           <span class="surety-val">${s.count} bonds · ${fmtMoney(s.total_premium)}</span>
         </div>
       `).join('');
@@ -443,7 +446,7 @@
     if (!tbody) return;
     tbody.innerHTML = county.counties.map(c => `
       <tr>
-        <td><strong>${c.county}</strong></td>
+        <td><strong>${esc(c.county)}</strong></td>
         <td>${fmtNum(c.leads)}</td>
         <td>${fmtNum(c.bonds)}</td>
         <td>${fmtMoney(c.total_premium)}</td>

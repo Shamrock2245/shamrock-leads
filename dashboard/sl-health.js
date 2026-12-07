@@ -524,8 +524,8 @@ const SLHealth = (() => {
     const title = document.getElementById('drillTitle');
     const content = document.getElementById('drillContent');
     if (!panel || !content) return;
-    title.textContent = `📊 Loading ${county}...`;
-    content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted)">Loading...</div>';
+    title.textContent = `📊 ${county} County`;
+    content.innerHTML = '<div style="padding:20px;text-align:center"><span class="spinner-sm" aria-hidden="true"></span></div>';
     panel.style.display = 'block';
     panel.scrollIntoView({ behavior:'smooth', block:'nearest' });
     try {

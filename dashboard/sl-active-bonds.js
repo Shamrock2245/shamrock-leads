@@ -2337,7 +2337,7 @@ function openBondFromActiveBond(bond) {
 }
 
 window.fileBondToDrive = async function (bookingNumber) {
-  toast('Fetching document from SignNow and uploading to Drive...', 'info');
+  toast('Fetching signed packet and uploading to Drive...', 'info');
   try {
     const r = await fetch(`${API}/api/file-to-drive/${encodeURIComponent(bookingNumber)}`, {
       method: 'POST'

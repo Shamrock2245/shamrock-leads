@@ -13,6 +13,7 @@
   var _treemapChart = null;
   var _heatmapChart = null;
   var _sparkInterval = null;
+  var _currentDays = 30;
 
   /* ── Theme helpers ───────────────────────────────────────────── */
   function _isDark() {
@@ -154,25 +155,46 @@
     _treemapChart.render();
   }
 
-  /* ── 🗺️ Risk Score Heatmap by County ────────────────────────── */
+  /* ── 🗺️ Arrest Activity by County (Time of Day) ─────────────── */
   function _renderHeatmap(data) {
     var el = document.getElementById('apexRiskHeatmap');
     if (!el || typeof ApexCharts === 'undefined') return;
 
-    var counties = (data && data.counties) ? data.counties.slice(0, 10) : [];
-    if (!counties.length) {
-      el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:200px;color:var(--muted);font-size:13px">No county risk data available</div>';
+    var rows = (data && Array.isArray(data.rows)) ? data.rows : [];
+    if (!rows.length) {
+      if (_heatmapChart) { _heatmapChart.destroy(); _heatmapChart = null; }
+      el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:200px;color:var(--muted);font-size:13px">No arrest activity in this range</div>';
       return;
     }
 
-    // Build heatmap: rows = risk buckets, columns = counties
-    var buckets = ['0-25 (Low)', '26-50 (Moderate)', '51-75 (High)', '76-100 (Critical)'];
+    var countyTotals = {};
+    var countyBuckets = {};
+    rows.forEach(function (r) {
+      var county = r.county || 'Unknown';
+      var cnt = Number(r.count) || 0;
+      var hr = Number(r.hour);
+      var bi = (hr >= 0 && hr < 6) ? 0 : (hr >= 6 && hr < 12) ? 1 : (hr >= 12 && hr < 18) ? 2 : 3;
+      countyTotals[county] = (countyTotals[county] || 0) + cnt;
+      if (!countyBuckets[county]) countyBuckets[county] = [0, 0, 0, 0];
+      countyBuckets[county][bi] += cnt;
+    });
+
+    var topCounties = Object.keys(countyTotals)
+      .sort(function (a, b) { return countyTotals[b] - countyTotals[a]; })
+      .slice(0, 10);
+
+    if (!topCounties.length) {
+      if (_heatmapChart) { _heatmapChart.destroy(); _heatmapChart = null; }
+      el.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:200px;color:var(--muted);font-size:13px">No arrest activity in this range</div>';
+      return;
+    }
+
+    var buckets = ['Overnight (12a–6a)', 'Morning (6a–12p)', 'Afternoon (12p–6p)', 'Evening (6p–12a)'];
     var series = buckets.map(function (bucket, bi) {
       return {
         name: bucket,
-        data: counties.map(function (c) {
-          var count = (c.risk_distribution && c.risk_distribution[bi]) ? c.risk_distribution[bi] : Math.floor(Math.random() * 5);
-          return { x: (c.county || 'Unknown').slice(0, 8), y: count };
+        data: topCounties.map(function (county) {
+          return { x: county.slice(0, 10), y: countyBuckets[county][bi] || 0 };
         }),
       };
     });
@@ -202,7 +224,7 @@
       xaxis: { labels: { style: { fontSize: '10px' } } },
       yaxis: { labels: { style: { fontSize: '10px' } } },
       tooltip: {
-        y: { formatter: function (v) { return v + ' defendant' + (v !== 1 ? 's' : ''); } },
+        y: { formatter: function (v) { return v + ' arrest' + (v !== 1 ? 's' : ''); } },
       },
     });
 
@@ -212,30 +234,29 @@
   }
 
   /* ── Fetch data and render all three ─────────────────────────── */
-  function _loadApexCharts() {
+  function _loadApexCharts(days) {
+    if (days !== undefined && days !== null) _currentDays = Number(days) || 30;
     if (typeof ApexCharts === 'undefined') return;
 
-    var now = new Date();
-    var start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-    var end = now.toISOString().slice(0, 10);
+    var safeJson = function (r) { return r.ok ? r.json() : null; };
 
     // Revenue sparkline
-    fetch('/api/analytics/revenue?start=' + start + '&end=' + end)
-      .then(function (r) { return r.json(); })
+    fetch('/api/analytics/revenue?days=' + encodeURIComponent(_currentDays))
+      .then(safeJson)
       .then(function (data) { _renderSparkline(data); })
       .catch(function () { _renderSparkline(null); });
 
-    // Treemap + heatmap (both use county data)
-    fetch('/api/analytics/county?start=' + start + '&end=' + end)
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        _renderTreemap(data);
-        _renderHeatmap(data);
-      })
-      .catch(function () {
-        _renderTreemap(null);
-        _renderHeatmap(null);
-      });
+    // Treemap (real county revenue)
+    fetch('/api/analytics/county-performance?days=' + encodeURIComponent(_currentDays))
+      .then(safeJson)
+      .then(function (data) { _renderTreemap(data); })
+      .catch(function () { _renderTreemap(null); });
+
+    // Arrest activity heatmap (real county × hour-of-day counts)
+    fetch('/api/analytics/heatmap?days=' + encodeURIComponent(_currentDays))
+      .then(safeJson)
+      .then(function (data) { _renderHeatmap(data); })
+      .catch(function () { _renderHeatmap(null); });
   }
 
   /* ── Auto-refresh sparkline every 30s ───────────────────────── */
@@ -244,11 +265,8 @@
     _sparkInterval = setInterval(function () {
       var analyticsTab = document.getElementById('tabAnalytics');
       if (!analyticsTab || !analyticsTab.classList.contains('active')) return;
-      var now = new Date();
-      var start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-      var end = now.toISOString().slice(0, 10);
-      fetch('/api/analytics/revenue?start=' + start + '&end=' + end)
-        .then(function (r) { return r.json(); })
+      fetch('/api/analytics/revenue?days=' + encodeURIComponent(_currentDays))
+        .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (data) {
           if (_sparkChart && data && data.time_series) {
             _sparkChart.updateSeries([{ name: 'Revenue', data: data.time_series.map(function (d) { return d.amount || 0; }) }]);
@@ -258,29 +276,9 @@
     }, 30000);
   }
 
-  /* ── Hook into SLAnalytics.load() ───────────────────────────── */
-  function _hookAnalytics() {
-    if (!window.SLAnalytics) return;
-    var _origLoad = window.SLAnalytics.load;
-    window.SLAnalytics.load = function () {
-      if (_origLoad) _origLoad.apply(this, arguments);
-      setTimeout(_loadApexCharts, 800);
-    };
-  }
-
   /* ── Init ────────────────────────────────────────────────────── */
   function _init() {
-    _hookAnalytics();
     _startSparkRefresh();
-    // Also load when Analytics tab is clicked
-    var analyticsBtn = document.querySelector('[data-tab="tabAnalytics"]');
-    if (analyticsBtn) {
-      var _origClick = analyticsBtn.onclick;
-      analyticsBtn.onclick = function (e) {
-        if (_origClick) _origClick.call(this, e);
-        setTimeout(_loadApexCharts, 400);
-      };
-    }
   }
 
   if (document.readyState === 'loading') {

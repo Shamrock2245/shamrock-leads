@@ -185,7 +185,7 @@
         <!-- Notification Bell -->
         <div class="notif-bell-wrapper" style="position:relative;display:inline-block;cursor:pointer" onclick="SLNotifications.toggle()">
           <span style="font-size:1.3rem" title="Notifications">🔔</span>
-          <span class="notif-badge" id="notifBadge" style="display:none;position:absolute;top:-4px;right:-6px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;min-width:16px;height:16px;border-radius:8px;display:flex;align-items:center;justify-content:center;padding:0 4px">0</span>
+          <span class="notif-badge" id="notifBadge" style="display:none;position:absolute;top:-4px;right:-6px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;min-width:16px;height:16px;border-radius:8px;align-items:center;justify-content:center;padding:0 4px">0</span>
         </div>
         <button class="sl-btn sl-btn-primary sl-btn-sm" onclick="SLHydrate.openModal()" title="Paste a booking extract or copy the Lee bookmarklet (⌘+Shift+V)"><span style="margin-right:3px">🔖</span> Paste Booking</button>
         <button class="sl-btn sl-btn-secondary sl-btn-sm" onclick="SLCalc.open()" title="Premium Calculator">🧮 Calc</button>
@@ -235,7 +235,7 @@
 
     <!-- ═══ STATE BREAKDOWN STRIP ═══ -->
     <div id="cmdStateStrip" class="cmd-state-strip" aria-label="Arrests by state">
-      <div class="cmd-state-chip cmd-state-chip-skeleton">Loading state intel…</div>
+      <div class="cmd-state-chip cmd-state-chip-skeleton"><span class="spinner-sm" aria-hidden="true"></span></div>
     </div>
 
     <!-- ═══ BOOK WATCH / RE-ARREST REVIEW ═══ -->
@@ -1830,7 +1830,7 @@
       <p style="margin:4px 0 0;color:var(--muted);font-size:13px">How the bond is written — not a second outreach queue. Match → packet → <strong>Active Bonds</strong>. Sources: Wix · Telegram · Walk-In · Phone · Manual · Bookmarklet</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <select id="intakeSourceFilter" style="padding:8px 12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px" onkeydown="if(event.key==='Enter') SLIntake.load()">
+      <select id="intakeSourceFilter" style="padding:8px 12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px" onkeydown="if(!event.isComposing&&event.keyCode!==229&&event.key==='Enter') SLIntake.load()">
         <option value="">All Sources</option>
         <option value="wix_portal">🌐 Wix Portal</option>
         <option value="telegram">📱 Telegram</option>
@@ -1839,7 +1839,7 @@
         <option value="manual_entry">✏️ Manual Entry</option>
         <option value="bookmarklet">🔖 Bookmarklet</option>
       </select>
-      <select id="intakeStatusFilter" style="padding:8px 12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px" onkeydown="if(event.key==='Enter') SLIntake.load()">
+      <select id="intakeStatusFilter" style="padding:8px 12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px" onkeydown="if(!event.isComposing&&event.keyCode!==229&&event.key==='Enter') SLIntake.load()">
         <option value="pending">🆕 New</option>
         <option value="in_progress">✍️ Writing</option>
         <option value="promoted">→ Active Bonds</option>
@@ -1847,7 +1847,12 @@
         <option value="archived">Archived</option>
         <option value="dismissed">🗑️ Desk Dismissed</option>
       </select>
-      <select id="intakeCountyFilter" multiple style="padding:4px 8px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:12px;height:36px;min-width:140px" title="Select one or more counties (hold Ctrl/Cmd for multi-select)" onkeydown="if(event.key==='Enter') SLIntake.load()">
+      <select id="intakeAttrFilter" onchange="SLIntake.applyAttributionFilter()" style="padding:8px 12px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px" title="Filter intakes by UTM attribution or paid ad click IDs">
+        <option value="">All Channels</option>
+        <option value="attributed">📣 Attributed (UTM)</option>
+        <option value="paid_clicks">🎯 Paid Clicks (GCLID/FBCLID)</option>
+      </select>
+      <select id="intakeCountyFilter" multiple style="padding:4px 8px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:12px;height:36px;min-width:140px" title="Select one or more counties (hold Ctrl/Cmd for multi-select)" onkeydown="if(!event.isComposing&&event.keyCode!==229&&event.key==='Enter') SLIntake.load()">
         <option value="Lee">Lee</option>
         <option value="Collier">Collier</option>
         <option value="Charlotte">Charlotte</option>
@@ -1924,7 +1929,7 @@
           </tr>
         </thead>
         <tbody id="intakeQueueBody">
-          <tr><td colspan="10" class="loading">Loading intake queue…</td></tr>
+          <tr><td colspan="10" class="loading"><span class="spinner-sm" aria-hidden="true"></span></td></tr>
         </tbody>
       </table>
     </div>
@@ -2182,16 +2187,16 @@
         <p style="margin:4px 0 0;color:var(--muted);font-size:13px">Real-time financial performance across all bond activity</p>
       </div>
       <div class="btn-group">
-        <button class="anl-range-btn active" onclick="SLAnalytics.setDays(7,this)">7d</button>
-        <button class="anl-range-btn" onclick="SLAnalytics.setDays(30,this)">30d</button>
-        <button class="anl-range-btn" onclick="SLAnalytics.setDays(90,this)">90d</button>
-        <button class="anl-range-btn" onclick="SLAnalytics.setDays(365,this)">12mo</button>
+        <button type="button" class="anl-range-btn" onclick="SLAnalytics.setDays(7,this)">7d</button>
+        <button type="button" class="anl-range-btn active" onclick="SLAnalytics.setDays(30,this)">30d</button>
+        <button type="button" class="anl-range-btn" onclick="SLAnalytics.setDays(90,this)">90d</button>
+        <button type="button" class="anl-range-btn" onclick="SLAnalytics.setDays(365,this)">12mo</button>
       </div>
     </div>
     <div id="analyticsError" style="display:none;color:var(--danger);padding:12px;background:var(--panel);border-radius:var(--radius);margin-bottom:18px"></div>
 
     <!-- KPI Row 1: Revenue -->
-    <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:18px">
+    <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:18px">
       <div class="stat-card accent-card">
         <div class="stat-label">💰 Total Collected (All Time)</div>
         <div class="stat-value analytics-kpi-value" id="anlKpiCollected">—</div>
@@ -2215,7 +2220,7 @@
     </div>
 
     <!-- KPI Row 2: Operations -->
-    <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:24px">
+    <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:24px">
       <div class="stat-card">
         <div class="stat-label">📊 Monthly Forecast</div>
         <div class="stat-value analytics-kpi-value" id="anlKpiForecast">—</div>
@@ -2332,7 +2337,7 @@
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px">
         <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px">🛡️ Client Portal &amp; Embed Error Health (7d · Zero PII)</div>
-        <div id="clientErrorSummary"><span style="color:var(--muted);font-size:12px">Loading client telemetry…</span></div>
+        <div id="clientErrorSummary"><span class="spinner-sm" aria-hidden="true"></span></div>
       </div>
     </div>
 
@@ -2347,7 +2352,7 @@
         <div id="apexBondTreemap" style="height:200px"></div>
       </div>
       <div class="panel">
-        <div class="panel-title">🗺️ Risk Score by County</div>
+        <div class="panel-title">🗺️ Arrest Activity by County (Time of Day)</div>
         <div id="apexRiskHeatmap" style="height:200px"></div>
       </div>
     </div>
@@ -3957,9 +3962,9 @@
 </div>
 
 <script src="/sl-utils.js"></script>
-<script src="/sl-intake.js?v=10"></script>
+<script src="/sl-intake.js?v=11"></script>
 <script src="/sl-prospective.js?v=11"></script>
-<script src="/sl-active-bonds.js?v=9"></script>
+<script src="/sl-active-bonds.js?v=10"></script>
 <script src="/sl-active-bonds-ext.js?v=5"></script>
 <script src="/sl-notifications.js?v=4"></script>
 <script src="/sl-omnibar.js?v=3"></script>
@@ -3971,15 +3976,15 @@
 <script defer src="https://cdn.jsdelivr.net/npm/vanilla-calendar-pro@2.9.10/build/vanilla-calendar.min.js"></script>
 <script defer src="/sl-tracking.js?v=4"></script>
 <script defer src="/sl-geo-intelligence.js?v=1"></script>
-<script defer src="/sl-health.js?v=6"></script>
+<script defer src="/sl-health.js?v=7"></script>
 <script defer src="/sl-admin-hygiene.js?v=1"></script>
 <script defer src="/sl-service-control.js?v=1"></script>
 <script defer src="/sl-defendant-lifecycle.js?v=4"></script>
 <script defer src="/sl-premium.js?v=1"></script>
 <script defer src="/sl-indemnitor.js?v=12"></script>
 <script defer src="/sl-inventory.js?v=7"></script>
-<script defer src="/sl-analytics.js?v=5"></script>
-<script defer src="/sl-analytics-apex.js?v=4"></script>
+<script defer src="/sl-analytics.js?v=6"></script>
+<script defer src="/sl-analytics-apex.js?v=5"></script>
 <script defer src="/sl-intelligence.js?v=2"></script>
 <script defer src="/sl-docket-monitor.js?v=1"></script>
 <script defer src="/sl-legal-nlp.js?v=1"></script>
