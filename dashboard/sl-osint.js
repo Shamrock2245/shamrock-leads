@@ -26,6 +26,7 @@
   let _scanImageFile = null;
   let _testPollTimer = null;
   let _exifPollTimer = null;
+  let _uiBound = false;
 
   // ── Public API ─────────────────────────────────────────────────────
   window.SLOSINT = {
@@ -85,12 +86,15 @@
 
   // ── Init ───────────────────────────────────────────────────────────
   async function init() {
+    _bindUI();
+    onTestEngineChange();
     await _checkToolStatus();
     await load();
-    _bindUI();
   }
 
   function _bindUI() {
+    if (_uiBound) return;
+    _uiBound = true;
     const scanBtn = $('osintScanBtn');
     if (scanBtn) scanBtn.addEventListener('click', runScan);
 
@@ -155,6 +159,32 @@
       inputId: 'osintScanImageFile',
       dropzoneId: null,
       onFile: (file) => _setScanImageFile(file),
+    });
+    document.addEventListener('paste', (e) => {
+      const tab = $('tabOSINT');
+      if (!tab || tab.offsetParent === null) return;
+      const items = e.clipboardData?.items || [];
+      let pastedFile = null;
+      for (const item of items) {
+        if (item.kind === 'file') {
+          pastedFile = item.getAsFile();
+          if (pastedFile) break;
+        }
+      }
+      if (!pastedFile) return;
+      if (_activeSubtab === 'engines' && ($('osintTestEngineSelect')?.value === 'exiftool')) {
+        e.preventDefault();
+        _setTestImageFile(pastedFile);
+        toast(`Pasted ${pastedFile.name || 'image'} for ExifTool`, 'success');
+      } else if (_activeSubtab === 'geo') {
+        e.preventDefault();
+        _setExifImageFile(pastedFile);
+        toast(`Pasted ${pastedFile.name || 'image'} for ExifTool`, 'success');
+      } else if (_activeSubtab === 'scan' && _selectedEngines.has('exiftool')) {
+        e.preventDefault();
+        _setScanImageFile(pastedFile);
+        toast(`Pasted ${pastedFile.name || 'image'} for ExifTool`, 'success');
+      }
     });
     onTestEngineChange();
     ['osintFullName', 'osintTopSites', 'osintDeepScan', 'osintSecondOpinion', 'osintDeriveUsernames'].forEach(id => {
@@ -481,6 +511,7 @@
       input.addEventListener('change', () => {
         const f = input.files && input.files[0];
         if (f) onFile(f);
+        input.value = '';
       });
     }
     const dz = dropzoneId ? $(dropzoneId) : null;
@@ -502,19 +533,6 @@
       dz.addEventListener('drop', (e) => {
         const f = e.dataTransfer?.files?.[0];
         if (f) onFile(f);
-      });
-      dz.addEventListener('paste', (e) => {
-        const items = e.clipboardData?.items || [];
-        for (const item of items) {
-          if (item.kind === 'file') {
-            const f = item.getAsFile();
-            if (f) {
-              e.preventDefault();
-              onFile(f);
-              break;
-            }
-          }
-        }
       });
     }
   }

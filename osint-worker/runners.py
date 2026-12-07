@@ -2502,6 +2502,31 @@ def _safe_exif_basename(filename: Optional[str]) -> Optional[str]:
     return cleaned[:120] or None
 
 
+def _validate_public_image_url(url: str) -> None:
+    """Reject loopback, link-local, private, and single-label internal URLs (SSRF guard)."""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("image URL must use http or https")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("image URL is missing a hostname")
+    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal")):
+        raise ValueError("internal or loopback image URLs are not permitted")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise ValueError("private or non-routable IP image URLs are not permitted")
+    except ValueError as exc:
+        if "not permitted" in str(exc):
+            raise
+        # Hostname (not a literal IP): block single-label Docker service hostnames like `osint-worker`
+        if "." not in host:
+            raise ValueError("internal service hostnames are not permitted")
+
+
 def _decode_image_b64(image_b64: str) -> bytes:
     """Decode base64 image payload (with optional data-URI prefix) enforcing size cap."""
     raw = str(image_b64 or "").strip()
@@ -2584,8 +2609,14 @@ async def run_exiftool(
             return result_meta
     elif target_file.startswith(("http://", "https://")):
         try:
+            _validate_public_image_url(target_file)
+        except ValueError as exc:
+            result_meta["error"] = str(exc)
+            return result_meta
+        try:
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
                 resp = await client.get(target_file)
+                _validate_public_image_url(str(resp.url))
                 resp.raise_for_status()
                 if len(resp.content) > _EXIF_MAX_IMAGE_BYTES:
                     result_meta["error"] = "downloaded image exceeds 20 MB limit"
@@ -3806,6 +3837,7 @@ async def execute_scan_v2(
                     added_entities += 1
 
             progress[engine]["entities_found"] = progress[engine].get("entities_found", 0) + added_entities
+            raw_outputs[engine] = safe_exif
             tool_results[engine].update({
                 "entities": progress[engine]["entities_found"],
                 "file_name": result.get("file_name") or meta.get("file_name"),

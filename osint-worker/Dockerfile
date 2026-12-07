@@ -105,6 +105,7 @@ assert p['toutatis']['package_installed'] is True, p['toutatis']; \
 assert p['holehe']['available'] is True, p['holehe']; \
 assert p['ghunt']['package_installed'] is True, p['ghunt']; \
 assert p['h8mail']['available'] is True, p['h8mail']; \
+assert p['exiftool']['available'] is True, p['exiftool']; \
 print('OSINT engines OK:', p['version'])"
 
 RUN groupadd -r appuser && \

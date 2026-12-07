@@ -371,7 +371,66 @@ def test_frontend_exiftool_upload_controls_wired():
     assert "function onTestEngineChange()" in js
     assert "function _renderExifResultHtml(" in js
     assert "function _renderGeoPointsList()" in js
+    assert "if (_uiBound) return;" in js
+    assert "document.addEventListener('paste'" in js
     assert "email: url, // image URL passed in email context" not in js
+
+    dockerfile = (ROOT / "osint-worker" / "Dockerfile").read_text(encoding="utf-8")
+    assert "assert p['exiftool']['available'] is True" in dockerfile
+
+
+@pytest.mark.asyncio
+async def test_run_exiftool_blocks_ssrf_internal_and_private_urls(monkeypatch):
+    """run_exiftool must fail closed on loopback, link-local, RFC1918, and single-label Docker hosts."""
+    monkeypatch.setattr(worker_runners, "resolve_exiftool", lambda: "/usr/bin/exiftool")
+
+    for bad_url in (
+        "http://127.0.0.1:5050/secret.jpg",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/photo.jpg",
+        "http://192.168.1.10/photo.jpg",
+        "http://localhost/photo.jpg",
+        "http://osint-worker:5065/status",
+    ):
+        res = await worker_runners.run_exiftool(bad_url)
+        assert res["ok"] is False, f"Expected SSRF rejection for {bad_url}"
+        assert "not permitted" in (res["error"] or "").lower()
+
+
+@pytest.mark.asyncio
+async def test_execute_scan_v2_caps_raw_outputs_exiftool(monkeypatch):
+    """raw_outputs['exiftool'] is capped to safe_exif so oversized XMP/MakerNotes cannot bloat MongoDB."""
+    monkeypatch.setattr(worker_runners, "probe_tools", lambda: {"exiftool": {"available": True}})
+
+    huge_raw = {f"Tag{i}": ("X" * 2000 if i == 0 else f"val{i}") for i in range(320)}
+
+    async def _fake_run_exiftool(image_url_or_path=None, *, image_bytes=None, image_filename=None):
+        return {
+            "tool": "exiftool",
+            "ok": True,
+            "error": None,
+            "warning": None,
+            "file_name": "big_xmp.jpg",
+            "raw": huge_raw,
+            "metadata": {"file_name": "big_xmp.jpg"},
+            "gps": None,
+            "address": None,
+        }
+
+    monkeypatch.setattr(worker_runners, "run_exiftool", _fake_run_exiftool)
+    out = await worker_runners.execute_scan_v2(
+        usernames=[],
+        email=None,
+        phone=None,
+        full_name=None,
+        deep_scan=False,
+        engines=["exiftool"],
+        image_b64=base64.b64encode(b"IMG").decode("ascii"),
+        image_filename="big_xmp.jpg",
+    )
+    assert out["status"] == "completed"
+    assert len(out["raw_outputs"]["exiftool"]) <= 250
+    assert len(out["raw_outputs"]["exiftool"]["Tag0"]) <= 505
 
 
 @pytest.mark.asyncio
