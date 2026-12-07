@@ -1,6 +1,6 @@
 # 🤖 ShamrockLeads — Agent Handbook
 
-> **Last Updated:** 2026-10-05
+> **Last Updated:** 2026-12-07
 > **Repo:** `Shamrock2245/shamrock-leads`  
 > **Mission:** Scrape every arrest. Score every lead. Run the bond Auto-CRM.  
 > **Read first:** `BRAND.md`, then **`STATUS.md`** (git vs live truth).  
@@ -300,7 +300,16 @@ Implemented in `BaseScraper.run()`. Full runbook: [`docs/ops/SCRAPER_SELF_HEALIN
 7. **Minimize PII** — Never log phone numbers, SSNs, addresses in Slack/console/debug output.
 8. **Source-of-truth hierarchy** — Arrest facts: county source → MongoDB. Case workflow: MongoDB. Signatures: DocuSeal. Payments: SwipeSimple. GAS/Sheets: downstream only.
 9. **Surety-aware ops** — Every bond-writing action specifies the surety. Never assume OSI or Palmetto.
-10. **GAS URL stability** — Keep the Google Apps Script **Web App URL** unchanged. Update code and re-deploy the **existing** deployment only (`clasp deploy -i <EXISTING_ID>`). **Never** mint a new `/macros/s/…/exec` URL without explicit human approval. If the URL must change, **stop and notify the human** so they can update **Wix Secrets Manager** (and Netlify/VPS/Node-RED). Policy: `docs/policies/gas-url-policy.md`.
+10. **GAS URL stability** — Keep the Google Apps Script **Web App URL** unchanged. Update code and re-deploy the **existing** deployment only (`clasp deploy -i <EXISTING_ID>` — `@517` / `V517` live on `…CvP-Z` and `…Qa_DMg`). **Never** mint a new `/macros/s/…/exec` URL without explicit human approval. If the URL must change, **stop and notify the human** so they can update **Wix Secrets Manager** (and Netlify/VPS/Node-RED). Policy: `docs/policies/gas-url-policy.md`.
+
+### Engineering & CI Invariants (2026-12)
+
+- **Verbatim Charge Integrity (CRITICAL LAW)** — On all legal paperwork, Appearance Bonds, and court filings, charges must remain the exact verbatim strings published by the county/sheriff/clerk source. Never abbreviate, paraphrase, or "clean up" charges.
+- **CI Changelog & Tenancy Gates** — Any change under `dashboard/` or `scrapers/` must add a `CHANGELOG.md` entry (`tests/test_pr_changelog.py`). Never modify `dashboard/tenancy/constants.py` (`128` app / `13` global collections) without updating tenancy tests (`tests/test_tenant_scope.py`). Always register new test files in `.github/workflows/ci.yml`.
+- **PIN Portal OTP & Attribution (`pin_portal.py` & `wix-intake`)** — `paperwork.shamrockbailbonds.biz` uses **BlueBubbles only** for 6-digit PIN OTP delivery (never Twilio). Both `/api/webhooks/wix-intake` and `/api/portal/send-pin` strip PII and persist `landing` attribution (`utm_*`, `gclid`, `fbclid`, `msclkid`, `landing_path`, `landing_county`) onto `intake_queue`.
+- **Direct Shannon ID Endpoints (`dashboard/routers/shannon_id.py`)** — `POST /api/paperwork/shannon/request-id-photo` and `id-status` run directly on Hetzner FastAPI with `ELEVENLABS_TOOL_SECRET` auth and block jail domains and `(727) 295-2245`.
+- **Federal Bond Risk (`federal_bond_risk.py`)** — `FEDERAL_BOND_RISK_ALERTS` stays off by default. Failed CourtListener scans must raise from cron.
+- **Mac Jail Relay & Archived Legacy Repo** — Manatee/Sarasota detail scraping routes through the Mac residential relay (`shamrock-leads-jail-relay`) and stays `fail_closed`. `Shamrock2245/swfl-arrest-scrapers` is archived on GitHub.
 
 ---
 

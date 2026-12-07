@@ -2,7 +2,7 @@
 
 > This file configures AI coding assistants (Gemini, Antigravity, Manus, etc.).
 > **Read `BRAND.md` first.** It defines who we are and what we're building.
-> **Last Updated:** 2026-10-05  
+> **Last Updated:** 2026-12-07  
 > **Authoritative status:** [`STATUS.md`](./STATUS.md) · Agent handbook: [`AGENTS.md`](./AGENTS.md)
 
 ---
@@ -120,6 +120,15 @@ Active → Monitoring → Alert → Exonerated / Forfeited / Surrendered → Rei
 11. **Shamrock Exclusive** — Never reference or use non-Shamrock resources.
 12. **SOC II Ready** — Build with compliance in mind: secure data flow, encryption, audit trails.
 
+### Current Engineering & CI Guardrails (2026-12)
+
+- **DocuSeal Only**: `https://sign.shamrockbailbonds.biz` is the sole active e-signature provider (SignNow is retired). Packets are strictly staff-issued inside Super CRM.
+- **Verbatim Charge Integrity**: NEVER abbreviate, paraphrase, or "clean up" charge text from county/sheriff/clerk sources.
+- **CI Changelog & Tenancy Gates**: Any edit under `dashboard/` or `scrapers/` requires a `CHANGELOG.md` entry (`tests/test_pr_changelog.py`). Never edit `dashboard/tenancy/constants.py` (`128` app / `13` global) unless intentionally updating tenancy constants + `tests/test_tenant_scope.py`.
+- **`paperwork.shamrockbailbonds.biz` & Attribution**: Served by `dashboard/routers/pin_portal.py` (BlueBubbles-only PIN OTP, never Twilio). Captures `sl_portal_attribution` and stores sanitized non-PII `landing` on `portal_pins` and `intake_queue` alongside `/api/webhooks/wix-intake`.
+- **Direct Shannon Voice ID Endpoints**: `dashboard/routers/shannon_id.py` handles `request-id-photo` and `id-status` directly on FastAPI (`ELEVENLABS_TOOL_SECRET`), avoiding GAS cold starts.
+- **Federal Bond Risk & Mac Jail Relay**: `FEDERAL_BOND_RISK_ALERTS` stays off by default (`dashboard/services/federal_bond_risk.py`). Manatee and Sarasota route through `shamrock-leads-jail-relay` and remain `fail_closed`; `Shamrock2245/swfl-arrest-scrapers` is archived on GitHub.
+
 ---
 
 ## Key Skills (34 total in `.agent/skills/`)
@@ -191,7 +200,7 @@ Active → Monitoring → Alert → Exonerated / Forfeited / Surrendered → Rei
 | Frontend | Vanilla JS + CSS — 32 modules, ~25,700 LOC |
 | iMessage | BlueBubbles API via Tailscale (primary) / frp (backup) |
 | AI | OpenAI GPT-4o (auto-reply, lead enrichment) |
-| Signatures | SignNow API (14-doc packet orchestration) |
+| Signatures | DocuSeal (`https://sign.shamrockbailbonds.biz` — OSI & Palmetto packets; SignNow retired) |
 | Payments | SwipeSimple (premium collection) |
 | SMS | Twilio (court reminders, 10DLC compliant) |
 | Alerts | Slack SDK (12+ webhook channels) |

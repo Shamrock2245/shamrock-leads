@@ -1,6 +1,6 @@
 # ShamrockLeads — True Status
 
-> **Last verified:** 2026-11-05
+> **Last verified:** 2026-12-07
 > **VPS:** Hetzner **CCX33** (8 dedicated vCPU / 32 GB RAM) as of 2026-08-13 — compose ceilings raised (`docs/runbooks/vps-ccx33-resize.md`). Root disk was **not** grown with the type change (still ~38 GB); grow to 160–240 GB in the Cloud Console.
 > **Repo:** `Shamrock2245/shamrock-leads` · branch `main`  
 > **Product URL:** `https://leads.shamrockbailbonds.biz`  
@@ -15,6 +15,15 @@
 > **All hosts:** [`docs/SUBDOMAINS.md`](./docs/SUBDOMAINS.md) · `config/subdomains.py` · `python scripts/check_subdomains.py --live`
 
 ---
+
+## Wix + PIN Portal Attribution Ingestion (2026-12-07)
+
+`dashboard/services/wix_wizard_adapter.py` (`extract_landing`), `dashboard/routers/webhooks.py` (`/api/webhooks/wix-intake`), and `dashboard/routers/pin_portal.py` (`sl_portal_attribution` → `/api/portal/send-pin` → `_upsert_deferred_client_intake`) capture and persist sanitized non-PII UTM parameters, ad click IDs (`gclid`, `fbclid`, `msclkid`, `wbraid`, `gbraid`), `referrer_host`, `landing_path`, and `landing_county` onto `intake_queue.landing` and `new_intake` dashboard events. Tests: `tests/test_attribution_intake.py` (on CI).
+
+## Direct FastAPI Shannon ID Capture & Federal Bond Risk (2026-12-02)
+
+- **Direct Shannon ID endpoints (`dashboard/routers/shannon_id.py`):** `POST /api/paperwork/shannon/request-id-photo` and `id-status` execute directly on Hetzner FastAPI (eliminating GAS cold-start retries), enforce `ELEVENLABS_TOOL_SECRET`, and block jail domains and `(727) 295-2245`. Tests: `tests/test_shannon_id_direct.py` (on CI).
+- **Federal Bond Risk alerts (`dashboard/services/federal_bond_risk.py`, `dashboard/cron.py`):** Hardened search/classifier parity, judge-initial docket normalization, truncated-cursor resume, and fail-loud cron error propagation. `FEDERAL_BOND_RISK_ALERTS` remains off by default. Tests: `tests/test_federal_bond_risk.py` (on CI).
 
 ## Miami-Dade statute codes (2026-12-04)
 

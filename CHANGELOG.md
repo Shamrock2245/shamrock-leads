@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-07 (Agent documentation alignment)
+
+### Changed
+- Aligned `AGENTS.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `STATUS.md`, and `docs/ECOSYSTEM_PROD_CHECKLIST.md` with December 2026 production reality (DocuSeal-only e-sign, 362 multi-state scraper scopes + fail-closed Manatee/Sarasota Mac relay, GAS `@517`, direct Shannon ID endpoints, PIN portal BlueBubbles-only OTP, UTM attribution pipeline, and CI changelog/tenancy/verbatim-charge invariants).
+
 ## [Unreleased] — 2026-12-07 (Wix + Paperwork attribution ingestion)
 
 ### Added

@@ -1,18 +1,18 @@
 # Copilot Instructions — ShamrockLeads Intelligence Platform
 
-> **Read `BRAND.md` before this file.** It defines who we are and what we're building.
+> **Read `BRAND.md`, `STATUS.md`, and `AGENTS.md` before this file.** They define who we are, current live status, and engineering invariants.
 
 ---
 
 ## What This Repository Is
 
-`shamrock-leads` is the core intelligence engine for **Shamrock Bail Bonds** — a Florida bail bond agency building the most automated, data-driven bond operation in the state. This repository contains:
+`shamrock-leads` is the core intelligence engine and Super CRM for **Shamrock Bail Bonds** (`https://leads.shamrockbailbonds.biz`) — multi-state arrest intelligence, lead scoring, intake matching, and bond Auto-CRM. This repository contains:
 
-- **49 county jail scrapers** — Python scrapers covering 49 of 67 Florida counties, running every 10–120 minutes on a Hetzner VPS
-- **Lead scoring engine** — 0–100 scoring on every arrest record before a human sees it
-- **15-tab intelligence dashboard** — FastAPI/async Python API + ~21,000-line Vanilla JS frontend
-- **Full bond lifecycle** — From arrest scrape to signed paperwork to payment collection
-- **iMessage automation** — BlueBubbles bridge for human-feel outreach via the office iMac
+- **362 registered scraper scopes across 10 states + 3 fail-closed OH pilot guards** (`67 FL · 85 GA · 60 NC · 46 SC · 34 TX · 22 TN · 16 AL · 13 LA · 9 MS · 6 CT · 3 OH`), plus the local **Mac Jail Relay** (`shamrock-leads-jail-relay`) for Manatee and Sarasota (both currently `fail_closed`).
+- **Lead scoring engine** — 0–100 scoring (`scoring/lead_scorer.py`) on every normalized arrest record.
+- **Super CRM & PIN Paperwork Portal** — FastAPI async backend (`dashboard/routers/`) + Vanilla JS frontend (`dashboard/sl-*.js`) + `https://paperwork.shamrockbailbonds.biz/` (`dashboard/routers/pin_portal.py`).
+- **Full bond lifecycle** — Arrest scrape → indemnitor intake → staff-gated match/case/surety/POA → DocuSeal packet → SwipeSimple payment → 7-status Kanban lifecycle.
+- **iMessage automation** — BlueBubbles bridge (`BLUEBUBBLES_URL_0178`) for PIN OTP delivery and approved outreach.
 
 ---
 
@@ -21,44 +21,32 @@
 Read these files **in order** before touching any code:
 
 1. `BRAND.md` — Identity, vision, design standards, non-negotiables
-2. `AGENTS.md` — Agent roles, safety rules, scoring system, prime directives
-3. `DATA_MODEL.md` — Entity definitions with phase markers (`[IMPLEMENTED]` vs `[PLANNED]`)
-4. `ROADMAP.md` — What is built vs. what is planned
+2. `STATUS.md` — Git vs. live production truth (authoritative)
+3. `AGENTS.md` — Agent roles, scoring rules, engineering & CI invariants
+4. `DATA_MODEL.md` — Entity definitions & boundary rules
 
 ---
 
 ## Identity & Brand Rules (Absolute)
 
-- **GitHub:** All work goes to `Shamrock2245` account only
-- **Email:** `admin@shamrockbailbonds.biz` for all integrations
-- **No WTF:** Never reference, access, or commit to any non-Shamrock repository or identity
-- **Sureties:** OSI (`osi`) and Palmetto (`palmetto`) only. Every bond specifies which.
+- **GitHub:** `Shamrock2245` org only. Never reference or commit to non-Shamrock repositories or identities.
+- **Canonical Contacts (`tests/test_brand_contacts.py`):** Main `(239) 332-2245`, Spanish `(727) 295-2245`, Text `(239) 955-0178`, Email `admin@shamrockbailbonds.biz`, Domain `www.shamrockbailbonds.biz`.
+- **Sureties:** **OSI (`osi`)** and **Palmetto (`palmetto`)** only. Never default or invent a surety on web intakes.
 
 ---
 
-## Key Rules
+## Engineering & CI Invariants (Enforced by `.github/workflows/ci.yml`)
 
-- **Check phase markers**: Most entities in `DATA_MODEL.md` are `[PLANNED]`. Do not build against nonexistent schemas.
-- **Identity model**: `ArrestLead` ≠ `Defendant` ≠ `Indemnitor` ≠ `Match` ≠ `BondCase`. These are separate entities with separate MongoDB collections.
-- **Dedup key**: `County + Booking_Number` for all arrest records. Always check before insert.
-- **Two sureties**: OSI and Palmetto. Every bond case specifies which. Never assume.
-- **POA numbers are physical assets**: They come from inventory receipts, not auto-generated.
-- **No paperwork before validated match**: The chain is law. See `DATA_MODEL.md`.
-- **BaseScraper pattern**: All county scrapers inherit from `BaseScraper`. The `run()` method handles scoring, writing, and alerting.
-- **Self-healing**: `BaseScraper` retries 3x, classifies errors, auto-disables after 5 consecutive failures.
-- **Audit everything**: Every state change must create an `AuditEvent` in the `audit_events` collection.
-
----
-
-## Design Standards
-
-The dashboard is a **premium, Fortune 50-level intelligence platform**. All UI work must meet this bar:
-
-- Dark theme: `#0f172a` background, `#10b981` Shamrock green accent
-- CSS design tokens: `--accent`, `--bg-card`, `--text-primary`, etc. Never hardcode colors.
-- Subtle animations: count-up counters, 2px hover lift, smooth transitions
-- Mobile-first: PWA-ready, touch targets >= 44px
-- Competitor benchmark: Captira and Bail Books are the floor, not the ceiling
+- **`CHANGELOG.md` Update Gate (`tests/test_pr_changelog.py`)**: Every code change under `dashboard/` or `scrapers/` must add an entry to `CHANGELOG.md`.
+- **Multi-Tenant Scope Guard (`tests/test_tenant_scope.py`)**: Never edit `dashboard/tenancy/constants.py` collection counts (`128` app / `13` global) unless intentionally updating tenancy constants and tests together.
+- **Signing Boundary**: **DocuSeal (`https://sign.shamrockbailbonds.biz`)** is the sole active e-sign engine (**SignNow is retired**). Packets are created and issued strictly by authorized staff inside Super CRM.
+- **Verbatim Charge Integrity (CRITICAL LAW)**: NEVER abbreviate, paraphrase, shorten, or "clean up" sheriff/clerk charge text. Appearance Bonds and court filings require exact verbatim charge strings.
+- **PIN Portal OTP & Attribution (`pin_portal.py` & `wix-intake`)**: `paperwork.shamrockbailbonds.biz` delivers 6-digit OTPs strictly via **BlueBubbles** (never Twilio). Both `/api/webhooks/wix-intake` and `/api/portal/send-pin` persist non-PII UTM/landing context into `intake_queue.landing`.
+- **Shannon Voice ID Capture (`shannon_id.py`)**: `/api/paperwork/shannon/request-id-photo` and `/api/paperwork/shannon/id-status` run directly on FastAPI (avoiding GAS cold starts) and enforce fail-closed `ELEVENLABS_TOOL_SECRET` auth, blocking jail domains and `(727) 295-2245`.
+- **Federal Bond Risk Alerts (`dashboard/services/federal_bond_risk.py`)**: `FEDERAL_BOND_RISK_ALERTS` stays off by default. Failed CourtListener scans must raise from cron; do not fabricate alerts.
+- **No Production DB Writes in Tests**: Always run pytest with `ENV=test SECRET_KEY=ci-not-a-real-secret`.
+- **Identity & Dedup Model**: `ArrestLead` ≠ `Defendant` ≠ `Indemnitor` ≠ `Match` ≠ `BondCase`. Dedup arrest key: `County + Booking_Number` (and state-scoped for non-FL). Never create a `BondCase`, `DocumentPacket`, or `PaymentRequest` without a validated `Match`.
+- **Audit Everything**: Every state change writes an immutable `AuditEvent` in `audit_events`. Never log PII (phones, SSNs, addresses) to Slack or console.
 
 ---
 
@@ -66,63 +54,29 @@ The dashboard is a **premium, Fortune 50-level intelligence platform**. All UI w
 
 | Layer | Technology |
 |-------|-----------|
-| Language | Python 3.12 |
-| Scheduling | APScheduler |
-| Database | MongoDB Atlas (motor, async) |
-| Dashboard API | FastAPI |
-| Frontend | Vanilla JS + CSS |
-| iMessage | BlueBubbles API |
-| AI | OpenAI GPT-4o |
-| Signatures | SignNow API |
-| Payments | SwipeSimple |
-| Alerts | Slack SDK |
-| Hosting | Hetzner VPS (Docker Compose) |
-| CI/CD | GitHub Actions |
+| Language | Python 3.12 (FastAPI + APScheduler + Patchright/DrissionPage) |
+| Database | MongoDB Atlas (motor, async — `ShamrockBailDB`) |
+| Dashboard Frontend | Vanilla JS + CSS (`dashboard/sl-*.js`) |
+| Paperwork UI | `https://paperwork.shamrockbailbonds.biz/` (`dashboard/routers/pin_portal.py`) |
+| E-Signature | DocuSeal (`https://sign.shamrockbailbonds.biz` — SignNow retired) |
+| iMessage | BlueBubbles API (`1.9.9` via Tailscale primary / frp backup) |
+| Payments | SwipeSimple (`lnk_*`) |
+| AI | OpenAI GPT-4o / GPT-4o-mini + ElevenLabs (`Shannon`) |
+| Alerts | Slack webhooks + Twilio (10DLC compliant court reminders only) |
+| Hosting | Hetzner CCX33 VPS (Docker Compose v2) + GitHub Actions `CI` & `Deploy to Hetzner` |
 
 ---
 
 ## Code Patterns
 
-- Models in `core/models.py` (dataclasses, 39-field `ArrestRecord`)
-- Config in `config/settings.py` (env-based, no hardcoded secrets)
-- One scraper per county in `scrapers/counties/`
+- Models in `core/models.py` (39-field `ArrestRecord`)
+- Config in `config/settings.py` and `config/subdomains.py`
+- Scrapers in `scrapers/counties/` (FL) and `scrapers/counties_<st>/` (all inherit `BaseScraper`)
 - Writers in `writers/` (mongo, sheets, slack)
 - Scoring in `scoring/lead_scorer.py`
-- Dashboard API blueprints in `dashboard/api/`
-- Dashboard services in `dashboard/services/`
-- Tests in `tests/`
-
----
-
-## Compliance Standards
-
-We are building toward **SOC II Type II** compliance:
-
-- PII never logged to Slack or console in production
-- All secrets via environment variables only
-- Immutable audit trail in `audit_events` collection
-- Webhook authentication via `WIX_WEBHOOK_SECRET`
-- MongoDB Atlas encryption at rest
-
----
-
-## Agent Skills Available
-
-Use these skills to accelerate work and maintain consistency:
-
-| Skill | Path | Use When |
-|-------|------|----------|
-| `scraper-builder` | `.agent/skills/scraper-builder/` | Adding a new county scraper |
-| `scraper-debugger` | `.agent/skills/scraper-debugger/` | Debugging a broken scraper |
-| `lead-scoring-tuning` | `.agent/skills/lead-scoring-tuning/` | Adjusting scoring weights |
-| `contact-discovery` | `.agent/skills/contact-discovery/` | OSINT family/friend lookup |
-| `docker-ops` | `.agent/skills/docker-ops/` | Container management on Hetzner |
-| `frontend-design` | `.agent/skills/frontend-design/` | Dashboard UI/UX work |
-| `bluebubbles-integration` | `.agent/skills/bluebubbles-integration/` | iMessage automation |
-| `systematic-debugging` | `.agent/skills/systematic-debugging/` | Root-cause-first debugging |
-| `git-sync-deploy` | `.agent/skills/git-sync-deploy/` | Deploy to Hetzner VPS |
-| `gws-shared` | `.agent/skills/gws-shared/` | Google Workspace CLI |
-| `mongodb-query-optimizer` | `.agent/skills/mongodb-query-optimizer/` | Query optimization |
+- FastAPI routers in `dashboard/routers/` (legacy helpers in `dashboard/api/`)
+- Service modules in `dashboard/services/`
+- Contract/unit tests in `tests/` (registered in `.github/workflows/ci.yml`)
 
 ---
 
@@ -131,32 +85,11 @@ Use these skills to accelerate work and maintain consistency:
 - Never log PII (phone numbers, SSNs, addresses) to console or Slack
 - Never hardcode secrets or API keys
 - Never skip the dedup check before writing an arrest record
-- Never create a `BondCase`, `DocumentPacket`, or `PaymentRequest` without a validated `Match`
-- Never collapse identity boundaries (lead != defendant != indemnitor != case)
-- Never commit to or reference non-Shamrock repositories or identities
-- Never build against a `[PLANNED]` schema in `DATA_MODEL.md`
-- Never send outreach messages without human approval
+- Never alter sheriff/clerk charge text or bypass the `Match` → `BondCase` → `POA` → `DocuSeal` chain
+- Never route PIN portal OTPs through Twilio (BlueBubbles only)
 - Never use a POA from the wrong surety's inventory
-
----
-
-## Deployment Quick Reference
-
-```bash
-# Dashboard only (fast rebuild)
-docker compose build --no-cache dashboard && docker compose up -d dashboard
-
-# Verify health
-docker logs shamrock-dashboard --tail 20
-curl -s http://localhost:5050/health
-
-# Full deploy from local to Hetzner
-ssh root@178.156.179.237
-cd /opt/shamrock-leads
-git pull origin main
-docker compose build --no-cache dashboard
-docker compose up -d dashboard
-```
+- Never flip `FEDERAL_BOND_RISK_ALERTS` or `SWIPESIMPLE_DISPATCH_LIVE` on without explicit owner approval
+- Never mint a new GAS Web App `/exec` URL (`@517` `…CvP-Z` / `…Qa_DMg` are fixed)
 
 ---
 
