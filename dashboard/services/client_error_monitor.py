@@ -318,7 +318,7 @@ async def _send_slack_alert(record: Dict[str, Any]) -> None:
     }
     try:
         async with httpx.AsyncClient(timeout=4.0) as client:
-            await client.post(webhook, json=payload)
+            await client.post(webhook, json=redact_internal_keys(payload))
     except Exception as exc:
         logger.debug("[client_error_monitor] Slack alert failed (non-fatal): %s", exc)
 

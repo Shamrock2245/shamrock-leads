@@ -544,7 +544,7 @@
       const r = await fetch(url);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const text = await r.text();
-      const blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob([window.slRedactKeys ? window.slRedactKeys(text) : text], { type: 'text/csv;charset=utf-8;' });
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;

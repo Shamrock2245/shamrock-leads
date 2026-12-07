@@ -7,13 +7,14 @@ numbers).
 """
 from __future__ import annotations
 
-import csv
 import hashlib
 import io
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
+
+from core.booking_identity import redacting_csv_writer
 
 _ET_TZ = ZoneInfo("America/New_York")
 _PAID_STATUSES = frozenset({"completed", "paid", "success"})
@@ -518,7 +519,7 @@ def format_google_ads_csv(conversions: List[Dict[str, Any]]) -> str:
     """Format Google Ads Offline Click Conversions CSV (zero PII)."""
     buf = io.StringIO()
     buf.write("Parameters:TimeZone=America/New_York\n")
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = redacting_csv_writer(buf, lineterminator="\n")
     writer.writerow([
         "Google Click ID",
         "Conversion Name",
@@ -545,7 +546,7 @@ def format_google_ads_csv(conversions: List[Dict[str, Any]]) -> str:
 def format_meta_csv(conversions: List[Dict[str, Any]]) -> str:
     """Format Meta Offline Conversions CSV using hashed event_id + fbc (zero PII)."""
     buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = redacting_csv_writer(buf, lineterminator="\n")
     writer.writerow([
         "event_name",
         "event_time",
