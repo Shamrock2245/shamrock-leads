@@ -51,7 +51,7 @@ The router must:
 
 ## 📄 Document Pack Hydration & Voiding
 
-Generating template packets or voiding live SignNow envelopes requires strict verification.
+Generating template packets or voiding live DocuSeal submissions requires strict verification. (SignNow is retired.)
 
 ### Gating Hydration
 1. **Validation Checklist**: Verify that a Defendant exists, an Indemnitor exists, the Match is validated, the Bonded Case exists with a surety, a Case Number is present, and a Power of Attorney is assigned from the correct surety inventory.

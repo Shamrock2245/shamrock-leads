@@ -11,7 +11,7 @@ description: Instructs the digital workforce on strict programmatic guardrails f
 
 ## 🏛 Surety Selection Logic
 
-Shamrock represents **two** insurance/surety companies. Programmatic services must actively audit and validate assignments before generating SignNow document packets or posting bonds.
+Shamrock represents **two** active insurance/surety companies (**OSI** and **Palmetto**). Programmatic services must actively audit and validate assignments before generating **DocuSeal** document packets or posting bonds. (SignNow is retired.)
 
 | Surety | ID | Priority | Usage Boundary |
 |--------|-----|----------|----------------|
