@@ -239,6 +239,33 @@ const SLIntake = (() => {
     });
   }
 
+  // ── Attribution badges (zero PII) ───────────────────────────────────────────
+  function _renderAttributionBadges(landing) {
+    if (!landing || typeof landing !== 'object') return '';
+    const badges = [];
+    const src = _val(landing.utm_source);
+    const med = _val(landing.utm_medium);
+    const camp = _val(landing.utm_campaign);
+    const county = _val(landing.landing_county || landing.county_hint);
+    if (src || med) {
+      const label = [src, med].filter(Boolean).join(' · ');
+      badges.push(`<span style="background:rgba(99,102,241,.2);color:#c7d2fe;border:1px solid rgba(99,102,241,.35);padding:1px 6px;border-radius:10px;font-size:10px;font-weight:600">${_esc(label)}</span>`);
+    }
+    if (camp) {
+      badges.push(`<span style="background:rgba(16,185,129,.16);color:#6ee7b7;border:1px solid rgba(16,185,129,.35);padding:1px 6px;border-radius:10px;font-size:10px;font-weight:600">${_esc(camp)}</span>`);
+    }
+    if (county) {
+      badges.push(`<span style="background:rgba(245,158,11,.15);color:#fcd34d;border:1px solid rgba(245,158,11,.35);padding:1px 6px;border-radius:10px;font-size:10px;font-weight:600">📍 ${_esc(county)}</span>`);
+    }
+    ['gclid', 'fbclid', 'msclkid', 'wbraid', 'gbraid'].forEach((ck) => {
+      if (_val(landing[ck])) {
+        badges.push(`<span style="background:rgba(14,165,233,.18);color:#7dd3fc;border:1px solid rgba(14,165,233,.35);padding:1px 5px;border-radius:8px;font-size:9px;font-weight:700;letter-spacing:.03em">${ck.toUpperCase()}</span>`);
+      }
+    });
+    if (!badges.length) return '';
+    return `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${badges.join('')}</div>`;
+  }
+
   // ── Render queue table ─────────────────────────────────────────────────────
   function _renderQueue(items) {
     const tbody = document.getElementById('intakeQueueBody');
@@ -286,7 +313,10 @@ const SLIntake = (() => {
 
       return `
         <tr data-intake-id="${_esc(item.IntakeID)}">
-          <td><span title="${item.SourceLabel || item.Source}">${icon} ${item.SourceLabel || item.Source}</span></td>
+          <td>
+            <span title="${_esc(item.SourceLabel || item.Source)}">${icon} ${_esc(item.SourceLabel || item.Source)}</span>
+            ${_renderAttributionBadges(item.Landing)}
+          </td>
           <td style="white-space:nowrap;font-size:12px">${ts}</td>
           <td ondblclick="SLIntake.editCell(this, '${_esc(item.IntakeID)}', 'full_name', '${_esc(item.FullName)}')">
             <strong>${_esc(item.FullName)}</strong>
@@ -411,6 +441,19 @@ const SLIntake = (() => {
             <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">GPS Location</div>
             <div style="font-size:13px">${h.gps_latitude}, ${h.gps_longitude}</div>
           </div>
+        ` : ''}
+
+        ${h.landing && Object.keys(h.landing).length ? `
+          <div style="grid-column:1/-1;margin-top:8px">
+            <h4 style="margin:0 0 8px;font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.5px">Attribution &amp; Lead Source</h4>
+            ${_renderAttributionBadges(h.landing)}
+          </div>
+          ${field('Source / Medium', [h.landing.utm_source, h.landing.utm_medium].filter(Boolean).join(' / '))}
+          ${field('Campaign', h.landing.utm_campaign)}
+          ${field('Landing County', h.landing.landing_county || h.landing.county_hint)}
+          ${field('Landing Path', h.landing.landing_path || h.landing.page)}
+          ${field('Referrer Host', h.landing.referrer_host)}
+          ${field('Ad Click IDs', ['gclid', 'wbraid', 'gbraid', 'fbclid', 'msclkid'].filter(k => _val(h.landing[k])).map(k => k.toUpperCase()).join(', '))}
         ` : ''}
       </div>
     `;

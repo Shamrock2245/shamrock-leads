@@ -2280,6 +2280,62 @@
       </div>
     </div>
 
+    <!-- Attribution ROI & Offline Conversions -->
+    <div class="panel" style="margin-bottom:24px">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">
+        <div>
+          <div class="panel-title" id="attrRoiHeading" style="margin-bottom:2px">📣 Lead Source Attribution ROI &amp; Offline Conversions</div>
+          <div style="font-size:12px;color:var(--muted)">Zero-PII conversion attribution &amp; ad platform CSV exports</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-sm btn-primary" onclick="SLAnalytics.exportConversions('google_ads_csv')">⬇️ Google Ads CSV (<span id="anlGoogleConvCount">0</span>)</button>
+          <button type="button" class="btn-sm btn-primary" onclick="SLAnalytics.exportConversions('meta_csv')">⬇️ Meta Ads CSV (<span id="anlMetaConvCount">0</span>)</button>
+        </div>
+      </div>
+      <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:16px">
+        <div class="stat-card">
+          <div class="stat-label">Attributed Intakes</div>
+          <div class="stat-value" id="anlAttrIntakes" style="font-size:20px">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Click-ID Leads</div>
+          <div class="stat-value" id="anlAttrClickIds" style="font-size:20px">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Written Bonds</div>
+          <div class="stat-value" id="anlAttrBonds" style="font-size:20px">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Attributed Revenue</div>
+          <div class="stat-value" id="anlAttrRevenue" style="font-size:20px">—</div>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-bottom:16px">
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px" id="attrSourceHeading">Source &amp; Campaign Breakdown</div>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="attrSourceHeading" style="max-height:280px;overflow:auto">
+            <table>
+              <thead><tr><th scope="col">Source / Medium</th><th scope="col">Campaign</th><th scope="col">Intakes</th><th scope="col">Bonds</th><th scope="col">Conv %</th><th scope="col">Revenue</th></tr></thead>
+              <tbody id="attrSourceBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px" id="attrCountyHeading">Landing County ROI</div>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="attrCountyHeading" style="max-height:280px;overflow:auto">
+            <table>
+              <thead><tr><th scope="col">County</th><th scope="col">Intakes</th><th scope="col">Matched</th><th scope="col">Bonds</th><th scope="col">Conv %</th><th scope="col">Revenue</th></tr></thead>
+              <tbody id="attrCountyBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px">
+        <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px">🛡️ Client Portal &amp; Embed Error Health (7d · Zero PII)</div>
+        <div id="clientErrorSummary"><span style="color:var(--muted);font-size:12px">Loading client telemetry…</span></div>
+      </div>
+    </div>
+
     <!-- Charts Row 4: ApexCharts Advanced Analytics -->
     <div class="grid-3" style="margin-bottom:24px">
       <div class="panel">
@@ -3901,7 +3957,7 @@
 </div>
 
 <script src="/sl-utils.js"></script>
-<script src="/sl-intake.js?v=9"></script>
+<script src="/sl-intake.js?v=10"></script>
 <script src="/sl-prospective.js?v=11"></script>
 <script src="/sl-active-bonds.js?v=9"></script>
 <script src="/sl-active-bonds-ext.js?v=5"></script>
@@ -3922,7 +3978,7 @@
 <script defer src="/sl-premium.js?v=1"></script>
 <script defer src="/sl-indemnitor.js?v=12"></script>
 <script defer src="/sl-inventory.js?v=7"></script>
-<script defer src="/sl-analytics.js?v=4"></script>
+<script defer src="/sl-analytics.js?v=5"></script>
 <script defer src="/sl-analytics-apex.js?v=4"></script>
 <script defer src="/sl-intelligence.js?v=2"></script>
 <script defer src="/sl-docket-monitor.js?v=1"></script>

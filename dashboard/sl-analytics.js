@@ -62,6 +62,15 @@
     return Number(n).toLocaleString();
   }
 
+  function esc(v) {
+    if (v == null) return '';
+    return String(v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   // ── Animated counter ─────────────────────────────────────────────────────
   function animateCounter(el, target, prefix = '', suffix = '', duration = 800) {
     if (!el) return;
@@ -134,13 +143,16 @@
       safeFetch('/api/analytics/surety-breakdown'),
       safeFetch('/api/analytics/forecast'),
       safeFetch('/api/analytics/bond-distribution'),
+      safeFetch(`/api/analytics/attribution-roi?days=${_currentDays}`),
+      safeFetch('/api/analytics/client-errors?days=7'),
     ]);
 
     const extract = (i) => results[i].status === 'fulfilled' ? results[i].value : { success: false };
     const revRes = extract(0), funnelRes = extract(1), countyRes = extract(2);
     const suretyRes = extract(3), forecastRes = extract(4), distRes = extract(5);
+    const attrRes = extract(6), clientErrRes = extract(7);
 
-    _data = { revRes, funnelRes, countyRes, suretyRes, forecastRes, distRes };
+    _data = { revRes, funnelRes, countyRes, suretyRes, forecastRes, distRes, attrRes, clientErrRes };
 
     // Count failures for user feedback
     const failures = results.filter(r => r.status !== 'fulfilled' || !r.value?.success).length;
@@ -152,6 +164,8 @@
     renderSuretyChart(suretyRes);
     renderDistributionChart(distRes);
     renderCountyTable(countyRes);
+    renderAttributionROI(attrRes);
+    renderClientErrors(clientErrRes);
 
     if (failures === results.length) {
       if (errEl) {
@@ -444,6 +458,109 @@
     `).join('');
   }
 
+  // ── Attribution ROI & Offline Conversions & Client Errors ────────────────
+  function renderAttributionROI(res) {
+    if (!res || !res.success) return;
+    const s = res.summary || {};
+    const setText = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+    setText('anlAttrIntakes', `${fmtNum(s.attributed_intakes)} / ${fmtNum(s.total_intakes)}`);
+    setText('anlAttrClickIds', fmtNum(s.click_id_intakes));
+    setText('anlAttrBonds', fmtNum(s.written_bonds));
+    setText('anlAttrRevenue', fmtMoney(s.total_collected || s.total_premium || 0));
+    setText('anlGoogleConvCount', String(s.google_click_conversions || 0));
+    setText('anlMetaConvCount', String(s.meta_click_conversions || 0));
+
+    const srcBody = document.getElementById('attrSourceBody');
+    if (srcBody) {
+      const rows = (res.by_campaign && res.by_campaign.length ? res.by_campaign : res.by_source) || [];
+      if (!rows.length) {
+        srcBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px">No attributed intakes in this range yet</td></tr>';
+      } else {
+        srcBody.innerHTML = rows.slice(0, 15).map(r => `
+          <tr>
+            <th scope="row"><strong>${esc(r.utm_source || '(direct)')}</strong> <span style="color:var(--muted);font-size:11px">/ ${esc(r.utm_medium || '(none)')}</span></th>
+            <td>${esc(r.utm_campaign || '(none)')}</td>
+            <td>${fmtNum(r.intakes)}</td>
+            <td>${fmtNum(r.written_bonds)}</td>
+            <td>${r.conversion_rate ?? 0}%</td>
+            <td>${fmtMoney(r.total_collected || r.total_premium || 0)}</td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    const coBody = document.getElementById('attrCountyBody');
+    if (coBody) {
+      const rows = res.by_county || [];
+      if (!rows.length) {
+        coBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px">No county landing data in this range yet</td></tr>';
+      } else {
+        coBody.innerHTML = rows.slice(0, 15).map(r => `
+          <tr>
+            <th scope="row"><strong>${esc(r.landing_county || '(unspecified)')}</strong></th>
+            <td>${fmtNum(r.intakes)}</td>
+            <td>${fmtNum(r.matched)}</td>
+            <td>${fmtNum(r.written_bonds)}</td>
+            <td>${r.conversion_rate ?? 0}%</td>
+            <td>${fmtMoney(r.total_collected || r.total_premium || 0)}</td>
+          </tr>
+        `).join('');
+      }
+    }
+  }
+
+  function renderClientErrors(res) {
+    const el = document.getElementById('clientErrorSummary');
+    if (!el) return;
+    if (!res || !res.success) {
+      el.innerHTML = '<span style="color:var(--muted);font-size:12px">Client telemetry unavailable.</span>';
+      return;
+    }
+    const surfaces = Object.entries(res.by_surface || {});
+    const surfacePills = surfaces.length
+      ? surfaces.map(([k, v]) => `<span style="background:rgba(245,158,11,.14);color:#fcd34d;border:1px solid rgba(245,158,11,.35);padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600">${esc(k)}: ${fmtNum(v)}</span>`).join('')
+      : '<span style="background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.35);padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600">0 client errors (last 7d)</span>';
+
+    const top = (res.top_errors || []).slice(0, 5);
+    const listHtml = top.length
+      ? `<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">${top.map(e => `
+          <div style="display:flex;justify-content:space-between;gap:12px;font-size:12px;padding:6px 10px;border-radius:8px;background:rgba(0,0,0,.18);border:1px solid var(--border)">
+            <span><strong>${esc(e.surface)}</strong> · <code style="font-size:11px">${esc(e.error_type)}</code> — ${esc(e.message)}</span>
+            <span style="white-space:nowrap;color:var(--muted)">${fmtNum(e.count)}×</span>
+          </div>
+        `).join('')}</div>`
+      : '';
+
+    el.innerHTML = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${surfacePills}</div>${listHtml}`;
+  }
+
+  async function exportConversions(format) {
+    const fmt = format === 'meta_csv' ? 'meta_csv' : 'google_ads_csv';
+    const url = `/api/analytics/offline-conversions?days=${_currentDays}&format=${encodeURIComponent(fmt)}`;
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const text = await r.text();
+      const blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
+      const dlUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = dlUrl;
+      a.download = fmt === 'meta_csv'
+        ? `shamrock-meta-conversions-${_currentDays}d.csv`
+        : `shamrock-google-ads-conversions-${_currentDays}d.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+      if (typeof SL !== 'undefined' && SL.toast) SL.toast('✅ Exported offline conversions CSV', 'success');
+    } catch (err) {
+      if (typeof SL !== 'undefined' && SL.toast) SL.toast(`Export error: ${err.message}`, 'error');
+    }
+  }
+
   // ── Date range toggle ────────────────────────────────────────────────────
   function setDays(days, btn) {
     _currentDays = days;
@@ -453,6 +570,6 @@
   }
 
   // ── Public API ───────────────────────────────────────────────────────────
-  window.SLAnalytics = { load, setDays };
+  window.SLAnalytics = { load, setDays, exportConversions };
 
 })();

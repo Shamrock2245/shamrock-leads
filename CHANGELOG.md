@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-07 (Attribution ROI, Offline Ad Conversion Export & Client Error Monitoring)
+
+### Added
+- **Super CRM Attribution UI & ROI Dashboard (`dashboard/routers/intake.py`, `dashboard/sl-intake.js`, `dashboard/services/attribution_analytics.py`, `dashboard/routers/analytics.py`, `dashboard/sl-analytics.js`, `dashboard/index.html`):** Preserves `landing` across `/api/intake/queue`, `/process`, and `/promote` → `active_bonds`, surfaces non-PII UTM/county/click-ID badges on queue cards and intake detail modals, and adds staff-authenticated `GET /api/analytics/attribution-roi` and `GET /api/analytics/offline-conversions` (JSON, Google Ads CSV with formula-injection neutralization, and Meta Offline Conversions CSV).
+- **Zero-PII Client-Side Error Monitoring (`dashboard/services/client_error_monitor.py`, `dashboard/routers/pin_portal.py`, `docs/runbooks/public-endpoints-security-manifest.md`):** Adds origin-allowlisted, 4 KB-capped, rate-limited `OPTIONS`/`POST /api/portal/client-error` writing sanitized events to `error_log` with 15-minute throttled Slack alerts, staff summary `GET /api/analytics/client-errors`, and fail-silent JS beacons on `paperwork.shamrockbailbonds.biz`.
+
+### Tests
+- `tests/test_attribution_roi_and_conversions.py` and `tests/test_client_error_beacon.py` (registered in CI).
+
 ## [Unreleased] — 2026-12-07 (Agent documentation alignment)
 
 ### Changed

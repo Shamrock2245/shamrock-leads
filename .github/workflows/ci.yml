@@ -288,6 +288,8 @@ jobs:
             tests/test_surety_review_fixes.py \
             tests/test_wix_intake_webhook.py \
             tests/test_attribution_intake.py \
+            tests/test_attribution_roi_and_conversions.py \
+            tests/test_client_error_beacon.py \
             tests/test_intake_fanout.py \
             tests/test_collier_glades_bad_bond_count.py \
             tests/test_workflow_endpoints.py \

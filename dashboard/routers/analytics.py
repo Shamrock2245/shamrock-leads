@@ -17,9 +17,16 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from dashboard.extensions import get_db
+from dashboard.services.attribution_analytics import (
+    format_google_ads_csv,
+    format_meta_csv,
+    get_attribution_roi,
+    get_client_error_summary,
+    get_offline_conversions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -455,4 +462,67 @@ async def revenue_forecast():
         }
     except Exception as exc:
         logger.exception("analytics/forecast error: %s", exc)
+        return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ATTRIBUTION ROI & OFFLINE AD CONVERSIONS & CLIENT ERROR HEALTH
+# ─────────────────────────────────────────────────────────────────────────────
+@analytics_bp.get("/analytics/attribution-roi")
+async def attribution_roi(days: int = Query(default=30, ge=1, le=365)):
+    """Zero-PII lead source, campaign, referrer, and landing county ROI."""
+    try:
+        return await get_attribution_roi(get_db(), days=days)
+    except Exception as exc:
+        logger.exception("analytics/attribution-roi error: %s", exc)
+        return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+
+@analytics_bp.get("/analytics/offline-conversions")
+async def offline_conversions(
+    days: int = Query(default=30, ge=1, le=365),
+    format: str = Query(default="json"),
+):
+    """Export written/paid bond conversions for Google Ads / Meta Ads (zero PII)."""
+    fmt = (format or "json").strip().lower()
+    if fmt not in ("json", "google_ads_csv", "meta_csv"):
+        return JSONResponse(
+            {"success": False, "error": "Unsupported format; use json, google_ads_csv, or meta_csv"},
+            status_code=400,
+        )
+    try:
+        data = await get_offline_conversions(get_db(), days=days)
+        if fmt == "google_ads_csv":
+            csv_body = format_google_ads_csv(data["conversions"])
+            return Response(
+                content=csv_body,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="shamrock-google-ads-conversions-{data["days"]}d.csv"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        if fmt == "meta_csv":
+            csv_body = format_meta_csv(data["conversions"])
+            return Response(
+                content=csv_body,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="shamrock-meta-conversions-{data["days"]}d.csv"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        return data
+    except Exception as exc:
+        logger.exception("analytics/offline-conversions error: %s", exc)
+        return JSONResponse({"success": False, "error": str(exc)}, status_code=500)
+
+
+@analytics_bp.get("/analytics/client-errors")
+async def client_errors_summary(days: int = Query(default=7, ge=1, le=90)):
+    """Return zero-PII client-side error beacon counts and top fingerprints."""
+    try:
+        return await get_client_error_summary(get_db(), days=days)
+    except Exception as exc:
+        logger.exception("analytics/client-errors error: %s", exc)
         return JSONResponse({"success": False, "error": str(exc)}, status_code=500)

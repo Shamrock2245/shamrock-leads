@@ -16,7 +16,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional
 
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from dashboard.deps import get_collection
@@ -2939,6 +2939,97 @@ async def kiosk_ready_page():
     return HTMLResponse(content=KIOSK_READY_HTML, headers={"Cache-Control": "no-store"})
 
 
+@pin_portal_router.options("/client-error")
+async def client_error_preflight(request: Request):
+    """CORS preflight for zero-PII portal and Netlify embed error beacons."""
+    from dashboard.services.client_error_monitor import is_allowed_beacon_origin
+
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin and not is_allowed_beacon_origin(origin):
+        return JSONResponse({"ok": False, "error": "origin_not_allowed"}, status_code=403)
+    headers = {"Cache-Control": "no-store"}
+    if origin:
+        headers.update({
+            "Access-Control-Allow-Origin": origin,
+            "Vary": "Origin",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+    return Response(status_code=204, headers=headers)
+
+
+@pin_portal_router.post("/client-error")
+async def ingest_client_error(request: Request):
+    """Receive strictly sanitized, zero-PII client-side errors from portal & embeds."""
+    from dashboard.services.client_error_monitor import (
+        MAX_BODY_BYTES,
+        check_ip_rate_limit,
+        is_allowed_beacon_origin,
+        record_client_error,
+    )
+
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin and not is_allowed_beacon_origin(origin):
+        return JSONResponse({"ok": False, "error": "origin_not_allowed"}, status_code=403)
+
+    cors_headers: Dict[str, str] = {"Cache-Control": "no-store"}
+    if origin:
+        cors_headers.update({
+            "Access-Control-Allow-Origin": origin,
+            "Vary": "Origin",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+
+    raw_body = await request.body()
+    if len(raw_body) > MAX_BODY_BYTES:
+        return JSONResponse(
+            {"ok": False, "error": "payload_too_large"},
+            status_code=413,
+            headers=cors_headers,
+        )
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        return JSONResponse(
+            {"ok": False, "error": "invalid_json"},
+            status_code=400,
+            headers=cors_headers,
+        )
+
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            {"ok": False, "error": "invalid_payload"},
+            status_code=400,
+            headers=cors_headers,
+        )
+
+    client_ip = (
+        (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (request.client.host if request.client else "")
+        or "unknown"
+    )
+    if not check_ip_rate_limit(client_ip):
+        return JSONResponse(
+            {"ok": False, "error": "rate_limited"},
+            status_code=429,
+            headers=cors_headers,
+        )
+
+    record = await record_client_error(
+        get_collection("error_log"),
+        payload,
+        user_agent=request.headers.get("user-agent") or "",
+        origin=origin,
+    )
+    return JSONResponse(
+        {"ok": True, "fingerprint": record["fingerprint"]},
+        status_code=202,
+        headers=cors_headers,
+    )
+
+
 @portal_page_router.api_route("/", response_class=HTMLResponse, methods=["GET", "HEAD"])
 @portal_page_router.api_route("/done", response_class=HTMLResponse, methods=["GET", "HEAD"])
 @portal_page_router.api_route("/paperwork", response_class=HTMLResponse, methods=["GET", "HEAD"])
@@ -3445,6 +3536,54 @@ async def get_portal_ui(request: Request):
                 }
             } catch (e) {}
         }
+        (function initClientErrorBeacon() {
+            let sentCount = 0;
+            const MAX_REPORTS = 5;
+            function cleanMsg(raw) {
+                return String(raw || 'Client error')
+                    .replace(/https?:\\/\\/[^\\s]+/g, function (u) { return u.split('?')[0].split('#')[0]; })
+                    .replace(/[^\\s@]+@[^\\s@]+\\.[^\\s@]+/g, '[EMAIL]')
+                    .replace(/\\b\\d{3}-\\d{2}-\\d{4}\\b/g, '[SSN]')
+                    .replace(/\\b\\d{10,15}\\b/g, '[PHONE]')
+                    .replace(/[\\u0000-\\u001f\\u007f]/g, ' ')
+                    .trim()
+                    .slice(0, 220);
+            }
+            window.__slReportClientError = function (errorType, message, stage, src, line, col) {
+                try {
+                    if (sentCount >= MAX_REPORTS) return;
+                    sentCount += 1;
+                    const body = JSON.stringify({
+                        surface: 'pin_portal',
+                        error_type: String(errorType || 'onerror'),
+                        message: cleanMsg(message),
+                        source_file: cleanMsg(src || ''),
+                        lineno: Number(line) || 0,
+                        colno: Number(col) || 0,
+                        path: (window.location && window.location.pathname) || '/',
+                        stage: cleanMsg(stage || ''),
+                    });
+                    if (navigator.sendBeacon) {
+                        const ok = navigator.sendBeacon('/api/portal/client-error', new Blob([body], { type: 'text/plain;charset=UTF-8' }));
+                        if (ok) return;
+                    }
+                    fetch('/api/portal/client-error', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: body,
+                        keepalive: true,
+                    }).catch(function () {});
+                } catch (e) {}
+            };
+            window.addEventListener('error', function (ev) {
+                window.__slReportClientError('onerror', (ev && ev.message) || 'Script error', 'window', ev && ev.filename, ev && ev.lineno, ev && ev.colno);
+            });
+            window.addEventListener('unhandledrejection', function (ev) {
+                const reason = ev && ev.reason;
+                const msg = (reason && reason.message) ? reason.message : String(reason || 'Unhandled promise rejection');
+                window.__slReportClientError('unhandledrejection', msg, 'promise');
+            });
+        })();
         try { ['sl_portal_phone', 'sl_indemnitor_scanned_profile', 'sl_portal_in_person'].forEach(k => localStorage.removeItem(k)); } catch (e) {}
 
         function isTabletOrTouch() {
@@ -3624,6 +3763,7 @@ async def get_portal_ui(request: Request):
                 const d = await r.json();
                 portalMem.pendingIdFile = null;
                 if (!d.success || !d.extracted) {
+                    if (window.__slReportClientError) window.__slReportClientError('camera_error', d.error || 'ID OCR rejected', 'id_ocr');
                     resEl.innerHTML = `<div class="status error" style="display:block">❌ ${escHtml(d.error || 'Could not read ID photo. Try a clearer photo.')}</div>`;
                     return;
                 }
@@ -3631,6 +3771,7 @@ async def get_portal_ui(request: Request):
                 portalMem.scanId = d.scan_id || '';
                 renderPortalConfirm(d.extracted, d.portrait_jpeg_b64 || '');
             } catch (err) {
+                if (window.__slReportClientError) window.__slReportClientError('camera_error', err && err.message ? err.message : 'ID scan network error', 'id_ocr');
                 resEl.innerHTML = `<div class="status error" style="display:block">❌ ID scan error: ${escHtml(err.message)}</div>`;
             }
         }
@@ -4016,10 +4157,12 @@ async def get_portal_ui(request: Request):
                     statusEl.textContent = '✅ PIN sent via ' + how + '. Check your phone.';
                     try { document.getElementById('pinInput').focus(); } catch (e) {}
                 } else {
+                    if (window.__slReportClientError && r.status >= 500) window.__slReportClientError('pin_error', 'Send PIN HTTP ' + r.status, 'send_pin');
                     statusEl.className = 'status error';
                     statusEl.textContent = '❌ Error: ' + (d.error || 'Failed to send PIN');
                 }
             } catch (err) {
+                if (window.__slReportClientError) window.__slReportClientError('pin_error', 'Network error sending PIN', 'send_pin');
                 statusEl.className = 'status error';
                 statusEl.textContent = '❌ Network error sending PIN';
             }
@@ -4082,6 +4225,7 @@ async def get_portal_ui(request: Request):
                     statusEl.textContent = '❌ ' + (d.error || 'Invalid PIN');
                 }
             } catch (err) {
+                if (window.__slReportClientError) window.__slReportClientError('pin_error', 'Network error verifying PIN', 'verify_pin');
                 statusEl.className = 'status error';
                 statusEl.textContent = '❌ Network error verifying PIN';
             }

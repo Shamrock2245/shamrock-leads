@@ -423,6 +423,10 @@ async def _normalize_intake(
         "paperwork_status": None,
         "_raw": _strip_secrets(data),
     }
+    from dashboard.services.wix_wizard_adapter import extract_landing
+    extracted_landing = extract_landing(data)
+    if extracted_landing:
+        doc["landing"] = extracted_landing
     if extra:
         doc.update(extra)
 
@@ -602,6 +606,10 @@ async def intake_submit(request: Request):
         # Raw payload preserved for full hydration (credentials stripped)
         "_raw": _strip_secrets(data),
     }
+    from dashboard.services.wix_wizard_adapter import extract_landing
+    extracted_landing = extract_landing(data)
+    if extracted_landing:
+        doc["landing"] = extracted_landing
 
     intake_queue = get_collection("intake_queue")
     try:
@@ -717,7 +725,7 @@ async def intake_queue_list(
 
     try:
         cursor = intake_queue.find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
-        items = await cursor.to_list(length=limit)
+        items = await cursor.to_list(length=limit) if hasattr(cursor, "to_list") else [doc async for doc in cursor]
 
         # Transform to Dashboard.html Queue.render() schema
         result = []
@@ -751,6 +759,8 @@ async def intake_queue_list(
                 "AI_Risk": item.get("ai_risk", ""),
                 "AI_Score": item.get("ai_score"),
                 "AI_Rationale": item.get("ai_rationale", ""),
+                # Attribution / landing context (zero PII)
+                "Landing": item.get("landing") or {},
                 # Full indemnitor data for hydration
                 "_original": {
                     **raw,
@@ -924,6 +934,8 @@ async def intake_process(intake_id: str):
                 "matched_booking_number": result.get("matched_booking_number"),
                 "match_confidence": result.get("match_confidence"),
                 "match_strategy": result.get("match_strategy"),
+                # Attribution / landing context (zero PII)
+                "landing": result.get("landing") or {},
             },
         }
     except Exception as e:
@@ -1281,6 +1293,7 @@ async def intake_promote(request: Request, intake_id: str):
         # Check-in
         "check_in_required": False,
         "notes": notes,
+        "landing": intake_doc.get("landing") or {},
         "created_at": now,
         "updated_at": now,
     }

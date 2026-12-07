@@ -40,6 +40,7 @@ from dashboard.auth.pin_middleware import PinAuthMiddleware, mount_login_routes
 from dashboard.tenancy.context import TenantContextMiddleware
 from dashboard.tenancy.scope import TenantScopeError, tenant_scope_http_error
 from dashboard.logging_redaction import SensitiveDataRedactionFilter
+from dashboard.services.client_error_monitor import ClientErrorBeaconCORSMiddleware
 
 logger = logging.getLogger(__name__)
 logger.addFilter(SensitiveDataRedactionFilter())
@@ -185,6 +186,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(ClientErrorBeaconCORSMiddleware)
 
 # Rendered pages, text/CSV downloads and every response header never print a
 # Miami-Dade internal booking key (owner exception 2026-10-09).
