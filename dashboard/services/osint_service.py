@@ -36,6 +36,42 @@ from core.booking_identity import redacting_csv_writer
 
 log = logging.getLogger("shamrock.osint")
 
+# Skip-batch walks these statuses in order. A single unsorted find().limit()
+# returns whichever bonds Mongo happens to see first, so forfeited phones were
+# dropped once the active book was larger than the cap.
+_SKIP_STATUS_PRIORITY = (
+    "forfeited",
+    "alert",
+    "monitoring",
+    "active",
+    "reinstated",
+    "surrendered",
+)
+_SKIP_CLOSED_STATUSES = ("exonerated", "closed")
+
+
+def _digits_only(value: str) -> str:
+    return "".join(ch for ch in str(value or "") if ch.isdigit())
+
+
+def _status_variants(value: str) -> List[str]:
+    raw = str(value or "").strip()
+    low = raw.lower()
+    return list(dict.fromkeys([low, low.capitalize(), low.upper(), raw]))
+
+
+def _lookup_phone_for_term(doc: Dict[str, Any], term: str) -> Optional[str]:
+    """Prefer the number the operator actually searched, otherwise the defendant line."""
+    defendant = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
+    indemnitor = str(doc.get("indemnitor_phone") or "").strip()
+    term_digits = _digits_only(term)
+    if len(term_digits) >= 7:
+        ind_digits = _digits_only(indemnitor)
+        def_digits = _digits_only(defendant)
+        if term_digits in ind_digits and term_digits not in def_digits:
+            return indemnitor or None
+    return defendant or indemnitor or None
+
 OSINT_WORKER_URL = os.getenv("OSINT_WORKER_URL", "http://osint-worker:5065").rstrip("/")
 OSINT_WORKER_KEY = os.getenv("OSINT_WORKER_KEY", "").strip()
 OSINT_WORKER_TIMEOUT = float(os.getenv("OSINT_WORKER_TIMEOUT", "600"))
@@ -242,6 +278,7 @@ class OSINTService:
         regex = {"$regex": _re.escape(term), "$options": "i"}
         db = self._get_db()
         out: List[Dict[str, Any]] = []
+        bond_rows: List[Dict[str, Any]] = []
         seen: set[Tuple[str, str]] = set()
 
         def _extract_handles(doc: Dict[str, Any]) -> List[str]:
@@ -263,16 +300,19 @@ class OSINTService:
                         {"case_number": regex},
                         {"defendant_phone": regex},
                         {"phone": regex},
+                        {"indemnitor_phone": regex},
+                        {"indemnitor_name": regex},
                     ]
                 },
                 {
                     "defendant_name": 1, "full_name": 1, "defendant_id": 1,
                     "booking_number": 1, "poa_number": 1, "case_number": 1,
                     "county": 1, "status": 1, "bond_amount": 1,
-                    "defendant_phone": 1, "phone": 1, "defendant_email": 1, "email": 1,
+                    "defendant_phone": 1, "phone": 1, "indemnitor_phone": 1,
+                    "defendant_email": 1, "email": 1,
                     "license_plate": 1, "vehicle_plate": 1, "social_handles": 1, "usernames": 1,
                 },
-            ).limit(limit)
+            ).limit(max(int(limit) * 8, 40))
             async for doc in cursor:
                 name = str(doc.get("defendant_name") or doc.get("full_name") or "").strip()
                 sid = str(doc.get("defendant_id") or doc.get("_id") or "")
@@ -280,12 +320,12 @@ class OSINTService:
                 if not name or key in seen:
                     continue
                 seen.add(key)
-                out.append({
+                bond_rows.append({
                     "source": "active_bond",
                     "subject_type": "defendant",
                     "subject_id": sid,
                     "full_name": name,
-                    "phone": str(doc.get("defendant_phone") or doc.get("phone") or "").strip() or None,
+                    "phone": _lookup_phone_for_term(doc, term),
                     "email": str(doc.get("defendant_email") or doc.get("email") or "").strip() or None,
                     "usernames": _extract_handles(doc),
                     "license_plate": str(doc.get("license_plate") or doc.get("vehicle_plate") or "").strip() or None,
@@ -296,6 +336,10 @@ class OSINTService:
                 })
         except Exception:
             pass
+
+        bond_priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3}
+        bond_rows.sort(key=lambda r: bond_priority.get(str(r.get("status") or "").lower(), 9))
+        out.extend(bond_rows[:limit])
 
         # 2. Defendants
         if len(out) < limit:
@@ -391,41 +435,82 @@ class OSINTService:
         return out[:limit]
 
     async def get_skip_phone_batch(self, limit: int = 20) -> List[Dict[str, Any]]:
-        """Pull prioritized active/alert/forfeited bond phone numbers for 1-click batch recon."""
+        """Pull bond phone numbers for 1-click batch recon, forfeited/alert first.
+
+        Defendant and indemnitor numbers are separate rows. Closed and exonerated
+        bonds are left out. Each status is queried on its own so a large active
+        book cannot crowd a forfeited number out of the cap.
+        """
         db = self._get_db()
         bonds_col = db["active_bonds"]
         out: List[Dict[str, Any]] = []
         seen: set[str] = set()
-        cursor = bonds_col.find(
-            {
-                "status": {"$nin": ["exonerated", "Exonerated", "closed", "Closed"]},
-                "$or": [
-                    {"defendant_phone": {"$exists": True, "$ne": ""}},
-                    {"phone": {"$exists": True, "$ne": ""}},
-                ],
-            },
-            {
-                "defendant_name": 1, "full_name": 1, "defendant_id": 1,
-                "defendant_phone": 1, "phone": 1, "county": 1,
-                "status": 1, "poa_number": 1, "case_number": 1,
-            },
-        ).limit(limit * 3)
-        async for doc in cursor:
-            phone = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
-            digits = "".join(ch for ch in phone if ch.isdigit())
+        projection = {
+            "defendant_name": 1, "full_name": 1, "defendant_id": 1,
+            "defendant_phone": 1, "phone": 1, "indemnitor_phone": 1,
+            "indemnitor_name": 1, "county": 1, "status": 1,
+        }
+        phone_or = {
+            "$or": [
+                {"defendant_phone": {"$exists": True, "$nin": [None, ""]}},
+                {"phone": {"$exists": True, "$nin": [None, ""]}},
+                {"indemnitor_phone": {"$exists": True, "$nin": [None, ""]}},
+            ]
+        }
+
+        def _push(doc: Dict[str, Any], phone: str, *, role: str, label: str) -> None:
+            if len(out) >= limit:
+                return
+            cleaned = str(phone or "").strip()
+            digits = _digits_only(cleaned)
             if len(digits) < 10 or digits in seen:
-                continue
+                return
             seen.add(digits)
-            name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
+            display = label or ("Indemnitor" if role == "indemnitor" else "Defendant")
+            if role == "indemnitor":
+                display = f"{display} (indemnitor)"
             out.append({
-                "phone": phone,
-                "label": name,
+                "phone": cleaned,
+                "label": display,
+                "role": role,
                 "subject_id": str(doc.get("defendant_id") or doc.get("_id") or ""),
                 "county": str(doc.get("county") or ""),
                 "status": str(doc.get("status") or "active"),
             })
-        priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3}
-        out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
+
+        async def _consume(query: Dict[str, Any]) -> None:
+            if len(out) >= limit:
+                return
+            cursor = bonds_col.find(query, projection).sort("updated_at", -1).limit(limit)
+            async for doc in cursor:
+                if len(out) >= limit:
+                    return
+                name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
+                _push(
+                    doc,
+                    str(doc.get("defendant_phone") or doc.get("phone") or ""),
+                    role="defendant",
+                    label=name,
+                )
+                ind_name = str(doc.get("indemnitor_name") or name).strip()
+                _push(
+                    doc,
+                    str(doc.get("indemnitor_phone") or ""),
+                    role="indemnitor",
+                    label=ind_name,
+                )
+
+        for status in _SKIP_STATUS_PRIORITY:
+            await _consume({"status": {"$in": _status_variants(status)}, **phone_or})
+            if len(out) >= limit:
+                break
+
+        if len(out) < limit:
+            known: List[str] = []
+            for status in _SKIP_STATUS_PRIORITY + _SKIP_CLOSED_STATUSES:
+                known.extend(_status_variants(status))
+            await _consume({"status": {"$nin": known}, **phone_or})
+
         return out[:limit]
 
     async def run_phone_batch(self, payload: Dict[str, Any], actor: str = "admin") -> Dict[str, Any]:
@@ -438,12 +523,9 @@ class OSINTService:
                 json=payload,
             )
             if r.status_code >= 400:
-                detail = r.text[:300]
-                try:
-                    detail = r.json().get("detail", detail)
-                except Exception:
-                    pass
-                raise RuntimeError(f"Phone recon worker failed HTTP {r.status_code}: {detail}")
+                # Worker bodies can echo the number that failed validation.
+                log.warning("Phone recon worker HTTP %s", r.status_code)
+                raise RuntimeError(f"Phone recon worker failed HTTP {r.status_code}")
             data = r.json()
 
         summary = data.get("summary") or {}

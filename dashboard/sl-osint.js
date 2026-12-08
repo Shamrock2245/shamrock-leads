@@ -32,6 +32,7 @@
   let _loadedSubject = null;
   let _phoneMode = 'single';
   let _phoneLastResults = null;
+  let _skipPhoneByDigits = new Map();
   let _phoneMap = null;
   let _phoneMapLayer = null;
   let _ignorantPlatforms = new Set(['instagram', 'snapchat', 'amazon']);
@@ -204,6 +205,27 @@
       const dd = $('osintSubjectSearchResults');
       if (dd && box && !box.contains(e.target)) {
         dd.hidden = true;
+      }
+    });
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest && e.target.closest('[data-osint-act]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-osint-act');
+      const val = btn.getAttribute('data-osint-value') || '';
+      const extra = btn.getAttribute('data-osint-extra') || '';
+      if (act === 'pivot') {
+        pivotToScan(btn.getAttribute('data-osint-kind') || 'username', val);
+      } else if (act === 'open-url') {
+        if (/^https?:\/\//i.test(val)) window.open(val, '_blank', 'noopener');
+      } else if (act === 'copy') {
+        navigator.clipboard.writeText(val).then(() => toast('Copied', 'success')).catch(() => {});
+      } else if (act === 'trape-phone') {
+        sendPhoneToTrape(val, extra);
+      } else if (act === 'open-scan') {
+        switchSubtab('scan');
+        openScan(val);
+      } else if (act === 'trape-imessage') {
+        sendTrapeViaIMessage(val, extra, btn.getAttribute('data-osint-lure') || '');
       }
     });
     _bindImageDropzone({
@@ -1635,13 +1657,13 @@
           const kind = ce.type === 'phone' ? 'phone' : 'email';
           html += `<div class="dossier-chip-row">
             <span>${_esc(ce.value)} <small>(${_esc(ce.source)})</small></span>
-            <button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('${kind}','${_esc(ce.value)}')">🔄 Pivot</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="${_attr(kind)}" data-osint-value="${_attr(ce.value)}">🔄 Pivot</button>
           </div>`;
         });
         uniqueHandles.forEach(h => {
           html += `<div class="dossier-chip-row">
             <span>@${_esc(h)}</span>
-            <button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('username','${_esc(h)}')">🔄 Pivot</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="username" data-osint-value="${_attr(h)}">🔄 Pivot</button>
           </div>`;
         });
         html += `</div>`;
@@ -1738,13 +1760,13 @@
         <div class="acct-icon">${icon}</div>
         <div class="acct-info">
           <div class="acct-platform">${_esc(acct.platform)}</div>
-          <div class="acct-url" title="${_esc(acct.url)}">${_esc(acct.url || acct.username || '')}</div>
+          <div class="acct-url" title="${_attr(acct.url)}">${_esc(acct.url || acct.username || '')}</div>
         </div>
-        <span class="acct-source">${acct.source}</span>
+        <span class="acct-source">${_esc(acct.source)}</span>
         <div class="acct-actions">
-          ${acct.username ? `<button onclick="SLOSINT.pivotToScan('username','${_esc(acct.username)}')" title="Pivot handle into scanner">🔄</button>` : ''}
-          ${acct.url ? `<button onclick="window.open('${_esc(acct.url)}','_blank')" title="Open">↗</button>` : ''}
-          <button onclick="navigator.clipboard.writeText('${_esc(acct.url || '')}');window.SL?.toast?.('Copied','success')" title="Copy">📋</button>
+          ${acct.username ? `<button type="button" data-osint-act="pivot" data-osint-kind="username" data-osint-value="${_attr(acct.username)}" title="Pivot handle into scanner">🔄</button>` : ''}
+          ${/^https?:\/\//i.test(acct.url || '') ? `<button type="button" data-osint-act="open-url" data-osint-value="${_attr(acct.url)}" title="Open">↗</button>` : ''}
+          <button type="button" data-osint-act="copy" data-osint-value="${_attr(acct.url || '')}" title="Copy">📋</button>
         </div>
       </div>`;
     });
@@ -1768,7 +1790,7 @@
       const t = String(ent.type || '').toLowerCase();
       let actionBtn = '';
       if (t === 'email' || t === 'phone') {
-        actionBtn = `<button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('${t}','${_esc(ent.value)}')">🔄 Pivot</button>`;
+        actionBtn = `<button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="${_attr(t)}" data-osint-value="${_attr(ent.value)}">🔄 Pivot</button>`;
       } else if (t === 'location' || t === 'address') {
         const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ent.value || '')}`;
         actionBtn = `<a href="${mapUrl}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>`;
@@ -2009,6 +2031,12 @@
     return d.innerHTML;
   }
 
+  // Attribute-safe escape. innerHTML of a text node does not escape quotes,
+  // so names like O'Neal break out of inline onclick handlers.
+  function _attr(s) {
+    return _esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   function _platformIcon(platform) {
     const p = (platform || '').toLowerCase();
     if (p.includes('twitter') || p.includes('x.com')) return '🐦';
@@ -2156,6 +2184,7 @@
         toast('No active bond phone numbers found in database', 'info');
         return;
       }
+      _rememberSkipPhones(items);
       const lines = items.map(it => `${it.phone}, ${it.label || 'Defendant'}${it.status ? ' [' + it.status + ']' : ''}${it.county ? ' · ' + it.county : ''}`);
       if ($('osintPhoneBatchInput')) $('osintPhoneBatchInput').value = lines.join('\n');
       toast(`Loaded ${items.length} prioritized skip / bond phone(s)`, 'success');
@@ -2164,12 +2193,35 @@
     }
   }
 
+  function _phoneDigits(raw) {
+    return String(raw || '').replace(/\D/g, '');
+  }
+
+  function _rememberSkipPhones(items) {
+    _skipPhoneByDigits = new Map();
+    for (const it of items || []) {
+      const digits = _phoneDigits(it.phone);
+      if (digits.length >= 7) _skipPhoneByDigits.set(digits, it);
+    }
+  }
+
+  function _withSkipMeta(phone, label, fallbackSubjectId) {
+    const known = _skipPhoneByDigits.get(_phoneDigits(phone)) || {};
+    return {
+      phone,
+      label: label || known.label || null,
+      subject_id: fallbackSubjectId || known.subject_id || null,
+      county: known.county || null,
+      status: known.status || null,
+    };
+  }
+
   function _parsePhoneBatchItems() {
     if (_phoneMode === 'single') {
       const phone = ($('osintPhoneSingleInput')?.value || '').trim();
       const label = ($('osintPhoneSingleLabel')?.value || '').trim();
       if (!phone) return [];
-      return [{ phone, label: label || _loadedSubject?.full_name || null, subject_id: _loadedSubject?.subject_id || null }];
+      return [_withSkipMeta(phone, label || _loadedSubject?.full_name || null, _loadedSubject?.subject_id || null)];
     }
     const raw = ($('osintPhoneBatchInput')?.value || '').trim();
     if (!raw) return [];
@@ -2180,8 +2232,8 @@
       const parts = clean.split(',');
       const phone = (parts[0] || '').trim();
       const label = parts.slice(1).join(',').trim() || null;
-      if (phone.replace(/\D/g, '').length >= 7) {
-        items.push({ phone, label });
+      if (_phoneDigits(phone).length >= 7) {
+        items.push(_withSkipMeta(phone, label));
       }
       if (items.length >= 25) break;
     }
@@ -2351,7 +2403,7 @@
       const pi = row.phone_intel || {};
       const meta = pi.metadata || {};
       const checks = pi.checks || {};
-      const risk = row.burner_risk || 'low';
+      const risk = ['high', 'medium', 'low'].includes(row.burner_risk) ? row.burner_risk : 'low';
       const riskLabel = risk === 'high' ? '🚨 HIGH VOIP / BURNER RISK' : (risk === 'medium' ? '⚠️ MEDIUM RISK' : '✅ LOW BURNER RISK');
       const displayNum = meta.international || meta.e164 || row.phone;
       const igAccts = (row.ignorant && row.ignorant.accounts) || [];
@@ -2392,8 +2444,8 @@
         ? `<div class="osint-phone-source-box">
             <div class="osint-phone-source-head"><span>🛡️ Tellows / SpamCalls</span><span>${rep.tellows_score != null ? `Score ${rep.tellows_score}/9` : 'Links Ready'}</span></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
-              ${rep.tellows_url ? `<a href="${_esc(rep.tellows_url)}" target="_blank" rel="noopener" class="osint-dork-pill">Tellows ↗</a>` : ''}
-              ${rep.spamcalls_url ? `<a href="${_esc(rep.spamcalls_url)}" target="_blank" rel="noopener" class="osint-dork-pill">SpamCalls ↗</a>` : ''}
+              ${rep.tellows_url ? `<a href="${_attr(rep.tellows_url)}" target="_blank" rel="noopener" class="osint-dork-pill">Tellows ↗</a>` : ''}
+              ${rep.spamcalls_url ? `<a href="${_attr(rep.spamcalls_url)}" target="_blank" rel="noopener" class="osint-dork-pill">SpamCalls ↗</a>` : ''}
             </div>
           </div>`
         : '';
@@ -2401,8 +2453,8 @@
       const mentionsHtml = (checks.reddit || checks.github)
         ? `<div class="osint-phone-source-box">
             <div class="osint-phone-source-head"><span>🔍 Public Mentions</span><span>${(reddit.hits?.length || 0) + (github.hits?.length || 0)} hit(s)</span></div>
-            ${[...(reddit.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">Reddit: ${_esc(h.title)}</a></div>`),
-               ...(github.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">GitHub (${_esc(h.repo)}): ${_esc(h.title)}</a></div>`)].join('')
+            ${[...(reddit.hits || []).map(h => `<div><a href="${_attr(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">Reddit: ${_esc(h.title)}</a></div>`),
+               ...(github.hits || []).map(h => `<div><a href="${_attr(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">GitHub (${_esc(h.repo)}): ${_esc(h.title)}</a></div>`)].join('')
               || `<div style="color:var(--osint-muted)">Reddit: ${_esc(reddit.status || 'off')} · GitHub: ${_esc(github.status || 'off')}</div>`}
           </div>`
         : '';
@@ -2415,7 +2467,7 @@
                 <div class="osint-dork-cat">
                   <div class="osint-dork-cat-title">${dorkCatLabels[cat] || _esc(cat)}</div>
                   <div class="osint-dork-links">
-                    ${links.map(l => `<a href="${_esc(l.url)}" target="_blank" rel="noopener" class="osint-dork-pill" title="${_esc(l.engine)}">${_esc(l.label)} ↗</a>`).join('')}
+                    ${links.map(l => `<a href="${_attr(l.url)}" target="_blank" rel="noopener" class="osint-dork-pill" title="${_attr(l.engine)}">${_esc(l.label)} ↗</a>`).join('')}
                   </div>
                 </div>`).join('')}
             </div>
@@ -2434,8 +2486,8 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
-            <button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('phone','${_esc(meta.e164 || row.phone)}')">🔄 Full Skip-Trace</button>
-            <button type="button" class="dossier-act-btn" onclick="SLOSINT.sendPhoneToTrape('${_esc(meta.e164 || row.phone)}','${_esc(row.label || '')}')">📍 Location Lure</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="phone" data-osint-value="${_attr(meta.e164 || row.phone)}">🔄 Full Skip-Trace</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
           </div>
         </div>
         <div class="osint-exif-summary-grid">${kvCards}</div>
@@ -2524,7 +2576,7 @@
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
           <a href="${mapUrl}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>
-          ${pt.scanId ? `<button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(pt.scanId)}')">🔎 Open</button>` : ''}
+          ${pt.scanId ? `<button type="button" class="dossier-act-btn" data-osint-act="open-scan" data-osint-value="${_attr(pt.scanId)}">🔎 Open</button>` : ''}
         </div>
       </div>`;
     }).join('') + `</div>`;
@@ -2665,8 +2717,8 @@
             <div class="acct-url" title="${_esc(a.url || '')}">${_esc(a.url || a.username || '')}</div>
           </div>
           <div class="acct-actions">
-            ${a.username ? `<button type="button" onclick="SLOSINT.pivotToScan('username','${_esc(a.username)}')" title="Pivot into Skip-Trace Studio">🔄</button>` : ''}
-            ${a.url ? `<button type="button" onclick="window.open('${_esc(a.url)}','_blank','noopener')" title="Open link">↗</button>` : ''}
+            ${a.username ? `<button type="button" data-osint-act="pivot" data-osint-kind="username" data-osint-value="${_attr(a.username)}" title="Pivot into Skip-Trace Studio">🔄</button>` : ''}
+            ${/^https?:\/\//i.test(a.url || '') ? `<button type="button" data-osint-act="open-url" data-osint-value="${_attr(a.url)}" title="Open link">↗</button>` : ''}
           </div>
         </div>`).join('')}</div>`;
     }
@@ -2676,7 +2728,7 @@
         const t = String(e.type || '').toLowerCase();
         let act = '';
         if (t === 'email' || t === 'phone') {
-          act = `<button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('${t}','${_esc(e.value)}')">🔄 Pivot</button>`;
+          act = `<button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="${_attr(t)}" data-osint-value="${_attr(e.value)}">🔄 Pivot</button>`;
         } else if (t === 'location' || t === 'address') {
           act = `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.value || '')}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>`;
         }
@@ -2693,7 +2745,7 @@
     }
 
     html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-      ${scan?._id ? `<button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(scan._id)}')">📋 Open Full Case Dossier</button>` : ''}
+      ${scan?._id ? `<button type="button" class="dossier-act-btn" data-osint-act="open-scan" data-osint-value="${_attr(scan._id)}">📋 Open Full Case Dossier</button>` : ''}
     </div>
     <details class="osint-exif-raw-details"><summary>View raw JSON response</summary><pre>${_esc(JSON.stringify(scan, null, 2))}</pre></details>
     </div>`;
@@ -2817,7 +2869,7 @@
             if (runBtn) runBtn.disabled = false;
             if (box) {
               if (!done) {
-                box.innerHTML = `<div style="color:var(--osint-warning);font-size:0.76rem">⏳ Scan <code>${_esc(scanId)}</code> is still running (${_esc(scan.status)}). <button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(scanId)}')">Open in Dossier</button></div>`;
+                box.innerHTML = `<div style="color:var(--osint-warning);font-size:0.76rem">⏳ Scan <code>${_esc(scanId)}</code> is still running (${_esc(scan.status)}). <button type="button" class="dossier-act-btn" data-osint-act="open-scan" data-osint-value="${_attr(scanId)}">Open in Dossier</button></div>`;
               } else if (engine === 'exiftool') {
                 box.innerHTML = _renderExifResultHtml(scan, { includeRawDetails: true });
               } else {
@@ -3072,18 +3124,19 @@
           const statusCls = isTriggered ? 'color:var(--osint-accent)' : 'color:var(--osint-warning)';
           const phoneMatch = (s.notes || '').match(/Target Phone:\s*(\+?[\d\s\-()]+)/i);
           const phone = phoneMatch ? phoneMatch[1].trim() : '';
+          const lureHref = /^https?:\/\//i.test(String(s.lure_url || '')) ? s.lure_url : '';
 
           return `<div style="background:var(--osint-bg);border:1px solid ${isTriggered ? 'rgba(0,200,83,0.4)' : 'var(--osint-border)'};padding:12px 14px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.2)">
             <div style="font-size:0.78rem;font-weight:700;color:var(--osint-text);display:flex;justify-content:space-between;align-items:center">
-              <span>🎯 Subject: ${_esc(s.subject_id)} (${s.subject_type})</span>
-              <span style="${statusCls};font-size:0.68rem;text-transform:uppercase;font-weight:700;padding:2px 8px;background:rgba(255,255,255,0.05);border-radius:10px">● ${s.status}</span>
+              <span>🎯 Subject: ${_esc(s.subject_id)} (${_esc(s.subject_type)})</span>
+              <span style="${statusCls};font-size:0.68rem;text-transform:uppercase;font-weight:700;padding:2px 8px;background:rgba(255,255,255,0.05);border-radius:10px">● ${_esc(s.status)}</span>
             </div>
-            <div style="font-size:0.7rem;color:var(--osint-muted);margin-top:6px">Lure: <a href="${_esc(s.lure_url)}" target="_blank" style="color:var(--osint-info)">${_esc(s.lure_url)}</a></div>
+            <div style="font-size:0.7rem;color:var(--osint-muted);margin-top:6px">Lure: ${lureHref ? `<a href="${_attr(lureHref)}" target="_blank" rel="noopener" style="color:var(--osint-info)">${_esc(s.lure_url)}</a>` : _esc(s.lure_url)}</div>
             <div style="font-size:0.72rem;font-family:monospace;color:var(--osint-accent);margin-top:4px;word-break:break-all">Tracking URL: ${_esc(trackUrl)}</div>
-            ${s.ip_address ? `<div style="font-size:0.72rem;font-weight:700;color:var(--osint-warning);margin-top:6px;padding:4px 8px;background:rgba(255,109,0,0.1);border:1px solid rgba(255,109,0,0.3);border-radius:4px">🎯 Target IP Captured: ${s.ip_address} ${s.geolocation ? '· Geo: ' + JSON.stringify(s.geolocation) : ''}</div>` : ''}
+            ${s.ip_address ? `<div style="font-size:0.72rem;font-weight:700;color:var(--osint-warning);margin-top:6px;padding:4px 8px;background:rgba(255,109,0,0.1);border:1px solid rgba(255,109,0,0.3);border-radius:4px">🎯 Target IP Captured: ${_esc(s.ip_address)}${s.geolocation ? ' · Geo: ' + _esc(JSON.stringify(s.geolocation)) : ''}</div>` : ''}
             <div style="display:flex;gap:8px;margin-top:10px">
-              <button onclick="navigator.clipboard.writeText('${_esc(trackUrl)}');window.SL?.toast?.('Link copied to clipboard','success');" style="font-size:0.68rem;padding:4px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:#fff;border-radius:4px;cursor:pointer">📋 Copy Link</button>
-              <button onclick="SLOSINT.sendTrapeViaIMessage('${_esc(phone)}', '${_esc(trackUrl)}', '${_esc(s.lure_url)}')" style="font-size:0.68rem;padding:4px 10px;background:rgba(37,99,235,0.2);border:1px solid #3b82f6;color:#60a5fa;border-radius:4px;cursor:pointer;font-weight:600">📱 Dispatch via iMessage</button>
+              <button type="button" data-osint-act="copy" data-osint-value="${_attr(trackUrl)}" style="font-size:0.68rem;padding:4px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:#fff;border-radius:4px;cursor:pointer">📋 Copy Link</button>
+              <button type="button" data-osint-act="trape-imessage" data-osint-value="${_attr(phone)}" data-osint-extra="${_attr(trackUrl)}" data-osint-lure="${_attr(s.lure_url)}" style="font-size:0.68rem;padding:4px 10px;background:rgba(37,99,235,0.2);border:1px solid #3b82f6;color:#60a5fa;border-radius:4px;cursor:pointer;font-weight:600">📱 Dispatch via iMessage</button>
             </div>
           </div>`;
         }).join('') + `</div>`;

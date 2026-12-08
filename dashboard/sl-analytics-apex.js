@@ -194,7 +194,7 @@
       return {
         name: bucket,
         data: topCounties.map(function (county) {
-          return { x: county.slice(0, 10), y: countyBuckets[county][bi] || 0 };
+          return { x: county, y: countyBuckets[county][bi] || 0 };
         }),
       };
     });
@@ -215,7 +215,7 @@
               { from: 0, to: 0, color: '#1f2937', name: 'None' },
               { from: 1, to: 2, color: '#10b981', name: 'Low' },
               { from: 3, to: 5, color: '#f59e0b', name: 'Medium' },
-              { from: 6, to: 99, color: '#ef4444', name: 'High' },
+              { from: 6, to: 1000000, color: '#ef4444', name: 'High' },
             ],
           },
         },

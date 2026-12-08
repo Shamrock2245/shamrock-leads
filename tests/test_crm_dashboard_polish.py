@@ -30,6 +30,8 @@ def test_dashboard_js_files_parse():
 def test_apex_analytics_uses_real_heatmap_and_no_random_data():
     apex_js = (DASH / "sl-analytics-apex.js").read_text(encoding="utf-8")
     assert "Math.random" not in apex_js
+    assert "county.slice(0, 10)" not in apex_js
+    assert "to: 1000000" in apex_js
     assert "/api/analytics/heatmap?days=" in apex_js
     assert "/api/analytics/county-performance?days=" in apex_js
     assert "/api/analytics/revenue?days=" in apex_js
@@ -69,7 +71,7 @@ def test_dashboard_index_html_polish_and_version_bumps():
         "/sl-active-bonds.js?v=10",
         "/sl-health.js?v=7",
         "/sl-analytics.js?v=6",
-        "/sl-analytics-apex.js?v=5",
+        "/sl-analytics-apex.js?v=6",
     ):
         assert script_tag in html
 

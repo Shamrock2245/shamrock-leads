@@ -2763,6 +2763,35 @@ async def run_exiftool(
                 pass
 
 
+def select_ignorant_websites(
+    websites: List[Any],
+    platforms: Optional[List[str]],
+) -> Tuple[List[Any], Optional[str]]:
+    """Keep only the Ignorant modules the operator selected.
+
+    ``platforms is None`` means no filter (every installed module). An explicit
+    list that matches nothing fails closed instead of silently running every
+    module, which would check sites the operator turned off.
+    """
+    sites = list(websites or [])
+    if platforms is None:
+        if not sites:
+            return [], "ignorant: no modules discovered"
+        return sites, None
+    allow = {str(p).strip().lower() for p in platforms if str(p).strip()}
+    if not allow:
+        return [], "ignorant: no platforms selected"
+    selected: List[Any] = []
+    for site in sites:
+        name = str(getattr(site, "__name__", "") or "").strip().lower()
+        module = str(getattr(site, "__module__", "") or "").rsplit(".", 1)[-1].strip().lower()
+        if name in allow or module in allow:
+            selected.append(site)
+    if not selected:
+        return [], "ignorant: no modules matched the selected platforms"
+    return selected, None
+
+
 async def run_ignorant(
     phone: str,
     *,
@@ -2807,14 +2836,9 @@ async def run_ignorant(
 
     try:
         modules = import_submodules("ignorant.modules")
-        websites = get_functions(modules)
-        if platforms:
-            allow = {str(p).strip().lower() for p in platforms if str(p).strip()}
-            filtered = [w for w in websites if getattr(w, "__name__", "").lower() in allow]
-            if filtered:
-                websites = filtered
-        if not websites:
-            result_meta["error"] = "ignorant: no modules discovered"
+        websites, filter_error = select_ignorant_websites(get_functions(modules), platforms)
+        if filter_error:
+            result_meta["error"] = filter_error
             return result_meta
 
         out: List[Dict[str, Any]] = []
@@ -2861,7 +2885,8 @@ async def run_ignorant(
     except asyncio.TimeoutError:
         result_meta["error"] = f"ignorant timed out after {IGNORANT_TIMEOUT}s"
     except Exception as exc:
-        result_meta["error"] = f"ignorant error: {exc}"
+        log.warning("Ignorant check failed: %s", type(exc).__name__)
+        result_meta["error"] = f"ignorant error: {type(exc).__name__}"
     return result_meta
 
 
