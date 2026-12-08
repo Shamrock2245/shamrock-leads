@@ -82,6 +82,38 @@ class EntityType(str, Enum):
 
 # ── Request Models ────────────────────────────────────────────────────────────
 
+class OSINTCliOptions(BaseModel):
+    """Typed, safe CLI flags exposed as visual buttons/toggles in the OSINT Workstation."""
+
+    maigret_site_timeout: Optional[int] = Field(
+        None, ge=5, le=30, description="Maigret per-site timeout in seconds (--timeout)"
+    )
+    maigret_all_sites: bool = Field(
+        False, description="Run Maigret across all supported sites (--all-sites)"
+    )
+    tookie_webscrape: Optional[bool] = Field(
+        None, description="Enable Tookie-OSINT deep web-scraping (-W)"
+    )
+    tookie_threads: Optional[int] = Field(
+        None, ge=4, le=30, description="Tookie-OSINT concurrency threads (-t)"
+    )
+    sherlock_timeout: Optional[int] = Field(
+        None, ge=5, le=30, description="Sherlock per-site timeout in seconds (--timeout)"
+    )
+    sherlock_nsfw: bool = Field(
+        False, description="Include NSFW sites in Sherlock scan (--nsfw)"
+    )
+    blackbird_nsfw: bool = Field(
+        False, description="Include NSFW sites in Blackbird scan (omits --no-nsfw)"
+    )
+    holehe_all_modules: Optional[bool] = Field(
+        None, description="Run Holehe across all 120+ modules instead of quick 35-site set"
+    )
+    spiderfoot_profile: Optional[str] = Field(
+        None, description="SpiderFoot scan depth: 'passive' or 'deep'"
+    )
+
+
 class OSINTScanRequest(BaseModel):
     """Initiate a multi-engine OSINT scan for a subject."""
 
@@ -150,6 +182,10 @@ class OSINTScanRequest(BaseModel):
     derive_usernames: bool = Field(
         True,
         description="Auto-derive candidate handles from Full Legal Name when usernames are omitted",
+    )
+    cli_options: Optional[OSINTCliOptions] = Field(
+        None,
+        description="Optional per-engine CLI flag overrides exposed as visual UI controls",
     )
     notes: Optional[str] = Field(None, description="Admin notes for this scan request")
 

@@ -30,6 +30,7 @@ Endpoints:
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import os
 import re
@@ -43,6 +44,7 @@ from dashboard.auth.pin_middleware import session_is_admin
 from dashboard.models.osint import (
     EngineType,
     FindingRelevanceUpdate,
+    OSINTCliOptions,
     OSINTScanRequest,
     SubjectType,
     TrapeSessionRequest,
@@ -130,6 +132,21 @@ async def osint_status(
     tools["queue"] = queue_info
     tools["admin_key_configured"] = bool(OSINT_ADMIN_KEY)
     return tools
+
+
+@router.get("/subject-lookup", summary="Quick-load skip / active bond / defendant / indemnitor into OSINT")
+async def osint_subject_lookup(
+    request: Request,
+    q: str = Query("", min_length=0, max_length=120),
+    limit: int = Query(8, ge=1, le=20),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """Admin-only subject search to 1-click populate OSINT Skip-Trace and Trape forms."""
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    results = await svc.lookup_subjects(q, limit=limit)
+    return {"results": results, "count": len(results)}
 
 
 @router.post("/ghunt/login", summary="Save GHunt Companion session onto the OSINT worker")
@@ -222,6 +239,7 @@ async def initiate_scan_with_image_upload(
     second_opinion: bool = Form(False),
     top_sites: Optional[int] = Form(None),
     derive_usernames: bool = Form(True),
+    cli_options_json: Optional[str] = Form(None),
     notes: Optional[str] = Form(None),
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
@@ -265,6 +283,14 @@ async def initiate_scan_with_image_upload(
         parsed_engines.append(EngineType.exiftool)
 
     parsed_usernames = [u.strip() for u in (usernames or "").split(",") if u.strip()]
+    parsed_cli_opts = None
+    if cli_options_json and cli_options_json.strip():
+        try:
+            raw_opts = json.loads(cli_options_json)
+            if isinstance(raw_opts, dict):
+                parsed_cli_opts = OSINTCliOptions(**raw_opts)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid cli_options_json: {exc}") from exc
 
     scan_req = OSINTScanRequest(
         subject_type=subj_type_enum,
@@ -281,6 +307,7 @@ async def initiate_scan_with_image_upload(
         second_opinion=second_opinion,
         top_sites=top_sites,
         derive_usernames=derive_usernames,
+        cli_options=parsed_cli_opts,
         notes=(notes or "").strip() or f"Uploaded image EXIF analysis ({safe_name})",
     )
 

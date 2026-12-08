@@ -71,6 +71,20 @@ class ScanRequest(BaseModel):
     run_maigret: Optional[bool] = None
     run_blackbird: Optional[bool] = None
     second_opinion: bool = False
+    cli_options: Optional[ScanCliOptions] = None
+
+
+class ScanCliOptions(BaseModel):
+    """Typed, safe CLI flag overrides (never accepts raw shell strings)."""
+    maigret_site_timeout: Optional[int] = Field(None, ge=5, le=30)
+    maigret_all_sites: bool = False
+    tookie_webscrape: Optional[bool] = None
+    tookie_threads: Optional[int] = Field(None, ge=4, le=30)
+    sherlock_timeout: Optional[int] = Field(None, ge=5, le=30)
+    sherlock_nsfw: bool = False
+    blackbird_nsfw: bool = False
+    holehe_all_modules: Optional[bool] = None
+    spiderfoot_profile: Optional[str] = None
 
 
 class ScanRequestV2(BaseModel):
@@ -93,6 +107,7 @@ class ScanRequestV2(BaseModel):
         ),
     )
     second_opinion: bool = False
+    cli_options: Optional[ScanCliOptions] = None
 
 
 def _check_key(x_worker_key: Optional[str]) -> None:
@@ -236,6 +251,7 @@ async def scan_v2(
         image_b64=body.image_b64,
         image_filename=body.image_filename,
         top_sites=body.top_sites,
+        cli_options=(body.cli_options.model_dump(exclude_none=True) if body.cli_options else None),
     )
     return result
 

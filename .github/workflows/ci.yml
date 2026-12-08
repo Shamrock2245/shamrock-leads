@@ -292,6 +292,7 @@ jobs:
             tests/test_client_error_beacon.py \
             tests/test_crm_dashboard_polish.py \
             tests/test_osint_exif_upload.py \
+            tests/test_osint_workstation_overhaul.py \
             tests/test_intake_fanout.py \
             tests/test_collier_glades_bad_bond_count.py \
             tests/test_workflow_endpoints.py \

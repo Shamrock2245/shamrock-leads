@@ -231,6 +231,164 @@ class OSINTService:
         total = await col.count_documents({})
         return {"running": running, "total_scans": total}
 
+    async def lookup_subjects(self, q: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """Search active_bonds, defendants, and indemnitors for 1-click OSINT autofill."""
+        import re as _re
+
+        term = (q or "").strip()
+        if len(term) < 2:
+            return []
+        regex = {"$regex": _re.escape(term), "$options": "i"}
+        db = self._get_db()
+        out: List[Dict[str, Any]] = []
+        seen: set[Tuple[str, str]] = set()
+
+        def _extract_handles(doc: Dict[str, Any]) -> List[str]:
+            raw = doc.get("social_handles") or doc.get("usernames") or []
+            if isinstance(raw, str):
+                raw = [s.strip() for s in raw.split(",") if s.strip()]
+            return [str(x).strip() for x in raw if str(x).strip()][:5]
+
+        # 1. Active bonds (highest priority for skip-trace recovery: alert/forfeited/monitoring first)
+        try:
+            bonds_col = db["active_bonds"]
+            cursor = bonds_col.find(
+                {
+                    "$or": [
+                        {"defendant_name": regex},
+                        {"full_name": regex},
+                        {"booking_number": regex},
+                        {"poa_number": regex},
+                        {"case_number": regex},
+                        {"defendant_phone": regex},
+                        {"phone": regex},
+                    ]
+                },
+                {
+                    "defendant_name": 1, "full_name": 1, "defendant_id": 1,
+                    "booking_number": 1, "poa_number": 1, "case_number": 1,
+                    "county": 1, "status": 1, "bond_amount": 1,
+                    "defendant_phone": 1, "phone": 1, "defendant_email": 1, "email": 1,
+                    "license_plate": 1, "vehicle_plate": 1, "social_handles": 1, "usernames": 1,
+                },
+            ).limit(limit)
+            async for doc in cursor:
+                name = str(doc.get("defendant_name") or doc.get("full_name") or "").strip()
+                sid = str(doc.get("defendant_id") or doc.get("_id") or "")
+                key = ("defendant", name.lower() or sid)
+                if not name or key in seen:
+                    continue
+                seen.add(key)
+                out.append({
+                    "source": "active_bond",
+                    "subject_type": "defendant",
+                    "subject_id": sid,
+                    "full_name": name,
+                    "phone": str(doc.get("defendant_phone") or doc.get("phone") or "").strip() or None,
+                    "email": str(doc.get("defendant_email") or doc.get("email") or "").strip() or None,
+                    "usernames": _extract_handles(doc),
+                    "license_plate": str(doc.get("license_plate") or doc.get("vehicle_plate") or "").strip() or None,
+                    "status": str(doc.get("status") or "active"),
+                    "county": str(doc.get("county") or ""),
+                    "bond_amount": doc.get("bond_amount") or 0,
+                    "case_number": str(doc.get("case_number") or doc.get("poa_number") or doc.get("booking_number") or ""),
+                })
+        except Exception:
+            pass
+
+        # 2. Defendants
+        if len(out) < limit:
+            try:
+                def_col = db["defendants"]
+                cursor = def_col.find(
+                    {
+                        "$or": [
+                            {"full_name": regex},
+                            {"booking_number": regex},
+                            {"phone": regex},
+                            {"email": regex},
+                        ]
+                    },
+                    {
+                        "full_name": 1, "defendant_id": 1, "booking_number": 1,
+                        "county": 1, "counties": 1, "phone": 1, "email": 1,
+                        "social_handles": 1, "usernames": 1, "license_plate": 1,
+                    },
+                ).limit(limit - len(out))
+                async for doc in cursor:
+                    name = str(doc.get("full_name") or "").strip()
+                    sid = str(doc.get("defendant_id") or doc.get("_id") or "")
+                    key = ("defendant", name.lower() or sid)
+                    if not name or key in seen:
+                        continue
+                    seen.add(key)
+                    counties = doc.get("counties") or []
+                    county = str(doc.get("county") or (counties[0] if counties else ""))
+                    out.append({
+                        "source": "defendant",
+                        "subject_type": "defendant",
+                        "subject_id": sid,
+                        "full_name": name,
+                        "phone": str(doc.get("phone") or "").strip() or None,
+                        "email": str(doc.get("email") or "").strip() or None,
+                        "usernames": _extract_handles(doc),
+                        "license_plate": str(doc.get("license_plate") or "").strip() or None,
+                        "status": "defendant",
+                        "county": county,
+                        "bond_amount": 0,
+                        "case_number": str(doc.get("booking_number") or ""),
+                    })
+            except Exception:
+                pass
+
+        # 3. Indemnitors
+        if len(out) < limit:
+            try:
+                ind_col = db["indemnitors"]
+                cursor = ind_col.find(
+                    {
+                        "$or": [
+                            {"full_name": regex},
+                            {"name": regex},
+                            {"phone": regex},
+                            {"email": regex},
+                        ]
+                    },
+                    {
+                        "full_name": 1, "name": 1, "indemnitor_id": 1,
+                        "phone": 1, "email": 1, "county": 1,
+                        "social_handles": 1, "usernames": 1,
+                    },
+                ).limit(limit - len(out))
+                async for doc in cursor:
+                    name = str(doc.get("full_name") or doc.get("name") or "").strip()
+                    sid = str(doc.get("indemnitor_id") or doc.get("_id") or "")
+                    key = ("indemnitor", name.lower() or sid)
+                    if not name or key in seen:
+                        continue
+                    seen.add(key)
+                    out.append({
+                        "source": "indemnitor",
+                        "subject_type": "indemnitor",
+                        "subject_id": sid,
+                        "full_name": name,
+                        "phone": str(doc.get("phone") or "").strip() or None,
+                        "email": str(doc.get("email") or "").strip() or None,
+                        "usernames": _extract_handles(doc),
+                        "license_plate": None,
+                        "status": "indemnitor",
+                        "county": str(doc.get("county") or ""),
+                        "bond_amount": 0,
+                        "case_number": "",
+                    })
+            except Exception:
+                pass
+
+        # Prioritize forfeited/alert/monitoring active bonds at top of results
+        priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3, "defendant": 4, "indemnitor": 5}
+        out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
+        return out[:limit]
+
     # ── Scan Orchestration ────────────────────────────────────────────────────
 
     async def run_scan(self, req: OSINTScanRequest, actor: str = "admin") -> str:
@@ -329,6 +487,11 @@ class OSINTService:
                 "second_opinion": req.second_opinion,
                 "top_sites": req.top_sites,
                 "derive_usernames": req.derive_usernames,
+                "cli_options": (
+                    req.cli_options.model_dump(exclude_none=True)
+                    if getattr(req, "cli_options", None) is not None
+                    else None
+                ),
             },
             "status": "running",
             "progress": progress,
@@ -402,6 +565,11 @@ class OSINTService:
                 "second_opinion": req.second_opinion,
                 "top_sites": getattr(req, "top_sites", None),
                 "derive_usernames": getattr(req, "derive_usernames", True),
+                "cli_options": (
+                    req.cli_options.model_dump(exclude_none=True)
+                    if getattr(req, "cli_options", None) is not None
+                    else None
+                ),
             }
             async with httpx.AsyncClient(timeout=OSINT_WORKER_TIMEOUT) as client:
                 r = await client.post(

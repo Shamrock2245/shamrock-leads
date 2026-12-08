@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-08 (OSINT Skip-Trace Workstation Overhaul & Clickable CLI Studio)
+
+### Added
+- **Tactical OSINT Workstation Overhaul (`dashboard/index.html`, `dashboard/sl-osint.css`, `dashboard/sl-osint.js`):**
+  - Redesigned the OSINT tab into a guided, zero-tech-barrier **Skip-Trace Studio** & **Package Launcher** with Shamrock Obsidian/Emerald glass styling (`Space Grotesk` + `JetBrains Mono`), accessible `role="tablist"` navigation, and animated spinner loading states.
+  - Added **1-Click Quick-Load Skip / Active Bond** search (`GET /api/osint/subject-lookup`) that pulls any active bond (prioritizing `forfeited` / `alert` / `monitoring`), defendant, or indemnitor directly into both the Skip-Trace Studio and Trape Location Lure.
+  - Turned every terminal/CLI capability into clickable buttons & toggles: **3-tier Speed/Depth Presets** (`⚡ Fast`, `🎯 Standard`, `🔥 Deep Recovery`), **Maigret** site count (`80`/`250`/`500`/`800`/`All Sites`) & timeout (`8s`/`12s`/`20s`), **Tookie-OSINT** `-W` deep web-scrape & threads (`10`/`15`/`25`), **Sherlock** timeout & `--nsfw`, **Blackbird** NSFW toggle, **Holehe** Quick 35 vs All 120+ sites, **SpiderFoot** Passive vs Full Graph, plus live terminal command preview with **📋 Copy CLI**.
+  - Added **Package Launcher** category filters (`Username`, `Email`, `Phone`, `Plate`, `Photo & Location`) with a direct **`▶ Run Tool`** button on every package card, pre-filling clues from the loaded skip and rendering human-readable account/entity/EXIF results with 1-click Pivot buttons.
+- **Typed CLI Options & Subject Lookup Backend (`dashboard/models/osint.py`, `dashboard/routers/osint_api.py`, `dashboard/services/osint_service.py`, `osint-worker/main.py`, `osint-worker/runners.py`):**
+  - Added bounded `OSINTCliOptions` / `ScanCliOptions` schemas and forwarded clickable CLI flags safely to `run_maigret`, `run_tookie`, `run_sherlock`, `run_blackbird`, `run_holehe`, and `run_spiderfoot`.
+
+### Tests
+- `tests/test_osint_workstation_overhaul.py` (registered in CI).
+
 ## [Unreleased] — 2026-12-07 (OSINT ExifTool Image Upload)
 
 ### Added

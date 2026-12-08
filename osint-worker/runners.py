@@ -1753,6 +1753,8 @@ async def run_maigret(
     deep: bool = False,
     tmpdir: str = "",
     top_sites: Optional[int] = None,
+    site_timeout: Optional[int] = None,
+    all_sites: bool = False,
 ) -> Dict[str, Any]:
     """Run Maigret for a single username."""
     result_meta: Dict[str, Any] = {
@@ -1787,9 +1789,10 @@ async def run_maigret(
     else:
         cmd = [maigret_cmd]
 
+    eff_timeout = max(5, min(30, int(site_timeout))) if site_timeout is not None else MAIGRET_SITE_TIMEOUT
     cmd += [
         username, "-J", "simple", "-fo", out_dir,
-        "--timeout", str(MAIGRET_SITE_TIMEOUT),
+        "--timeout", str(eff_timeout),
         "--no-progressbar", "--no-color",
     ]
     if MAIGRET_NO_RECURSION:
@@ -1798,7 +1801,9 @@ async def run_maigret(
         cmd += ["--no-autoupdate"]
     if os.path.isfile(db_path):
         cmd += ["--db", db_path]
-    if top_sites is not None:
+    if all_sites:
+        cmd += ["--all-sites"]
+    elif top_sites is not None:
         cmd += ["--top-sites", str(max(20, min(1500, int(top_sites))))]
     else:
         cmd += maigret_site_args(deep)
@@ -1868,6 +1873,8 @@ async def run_tookie(
     username: Union[str, List[str]],
     deep: bool = False,
     tmpdir: str = "",
+    webscrape: Optional[bool] = None,
+    threads: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run Tookie-OSINT for username(s). Performs high-performance username enumeration."""
     result_meta: Dict[str, Any] = {
@@ -1899,11 +1906,12 @@ async def run_tookie(
     else:
         cmd = [tookie_cmd]
 
-    threads = "15" if deep else "10"
+    eff_threads = str(max(4, min(30, int(threads)))) if threads is not None else ("15" if deep else "10")
+    eff_webscrape = bool(webscrape) if webscrape is not None else bool(deep)
     u_arg = ",".join(target_users) if len(target_users) > 1 else target_users[0]
 
-    cmd += ["-u", u_arg, "-o", "json", "-t", threads]
-    if deep:
+    cmd += ["-u", u_arg, "-o", "json", "-t", eff_threads]
+    if eff_webscrape:
         cmd += ["-W"]
 
     log.info("Tookie-OSINT scan for %s deep=%s", [_redact(u) for u in target_users], deep)
@@ -1972,6 +1980,8 @@ async def run_sherlock(
     username: Union[str, List[str]],
     deep: bool = False,
     tmpdir: str = "",
+    site_timeout: Optional[int] = None,
+    include_nsfw: bool = False,
 ) -> Dict[str, Any]:
     """Run Sherlock for one or multiple usernames."""
     result_meta: Dict[str, Any] = {
@@ -2001,13 +2011,15 @@ async def run_sherlock(
     else:
         cmd = [sherlock_cmd]
 
-    timeout_s = "15" if deep else "10"
+    timeout_s = str(max(5, min(30, int(site_timeout)))) if site_timeout is not None else ("15" if deep else "10")
     cmd += [
         "--folderoutput", out_dir,
         "--csv",
         "--no-color",
         "--timeout", timeout_s,
     ]
+    if include_nsfw:
+        cmd += ["--nsfw"]
     cmd += target_users
 
     log.info("Sherlock scan for %s deep=%s", [_redact(u) for u in target_users], deep)
@@ -3296,6 +3308,7 @@ async def run_hibf(license_plate: str) -> Dict[str, Any]:
 async def run_blackbird(
     username: Optional[str] = None,
     email: Optional[str] = None,
+    include_nsfw: bool = False,
 ) -> Dict[str, Any]:
     """Run Blackbird for username/email."""
     result_meta: Dict[str, Any] = {
@@ -3319,7 +3332,9 @@ async def run_blackbird(
     os.makedirs(os.path.join(bb_dir, "results"), exist_ok=True)
     os.makedirs(os.path.join(bb_dir, "logs"), exist_ok=True)
 
-    cmd = [PYTHON_CMD, bb_script, "--json", "--no-update", "--no-nsfw"]
+    cmd = [PYTHON_CMD, bb_script, "--json", "--no-update"]
+    if not include_nsfw:
+        cmd += ["--no-nsfw"]
     if username:
         cmd += ["--username", username]
     if email:
@@ -3485,6 +3500,7 @@ async def execute_scan_v2(
     image_b64: Optional[str] = None,
     image_filename: Optional[str] = None,
     top_sites: Optional[int] = None,
+    cli_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     v2 multi-engine scan orchestrator.
@@ -3548,6 +3564,8 @@ async def execute_scan_v2(
     tasks = []
     task_map = []
 
+    opts = cli_options if isinstance(cli_options, dict) else {}
+
     with tempfile.TemporaryDirectory(prefix="sl_osint_v2_") as tmpdir:
         for engine in active_engines:
             from datetime import datetime, timezone
@@ -3555,23 +3573,48 @@ async def execute_scan_v2(
             progress[engine]["started_at"] = datetime.now(timezone.utc).isoformat()
 
             if engine == "maigret" and mg_users:
-                tasks.append(run_maigret(mg_users[0], deep=deep_scan, tmpdir=tmpdir, top_sites=top_sites))
+                tasks.append(run_maigret(
+                    mg_users[0],
+                    deep=deep_scan,
+                    tmpdir=tmpdir,
+                    top_sites=top_sites,
+                    site_timeout=opts.get("maigret_site_timeout"),
+                    all_sites=bool(opts.get("maigret_all_sites")),
+                ))
                 task_map.append(engine)
             elif engine == "tookie" and mg_users:
-                tasks.append(run_tookie(mg_users, deep=deep_scan, tmpdir=tmpdir))
+                tasks.append(run_tookie(
+                    mg_users,
+                    deep=deep_scan,
+                    tmpdir=tmpdir,
+                    webscrape=opts.get("tookie_webscrape"),
+                    threads=opts.get("tookie_threads"),
+                ))
                 task_map.append(engine)
             elif engine == "sherlock" and mg_users:
-                tasks.append(run_sherlock(mg_users, deep=deep_scan, tmpdir=tmpdir))
+                tasks.append(run_sherlock(
+                    mg_users,
+                    deep=deep_scan,
+                    tmpdir=tmpdir,
+                    site_timeout=opts.get("sherlock_timeout"),
+                    include_nsfw=bool(opts.get("sherlock_nsfw")),
+                ))
                 task_map.append(engine)
             elif engine == "blackbird":
                 bb_user = mg_users[0] if mg_users else None
-                tasks.append(run_blackbird(username=bb_user, email=email))
+                tasks.append(run_blackbird(
+                    username=bb_user,
+                    email=email,
+                    include_nsfw=bool(opts.get("blackbird_nsfw")),
+                ))
                 task_map.append(engine)
             elif engine == "spiderfoot":
+                sf_prof = str(opts.get("spiderfoot_profile") or "").strip().lower()
+                sf_deep = (sf_prof == "deep") if sf_prof in ("passive", "deep") else deep_scan
                 tasks.append(run_spiderfoot(
                     email=email, phone=phone, full_name=full_name,
                     username=mg_users[0] if mg_users else None,
-                    deep=deep_scan,
+                    deep=sf_deep,
                 ))
                 task_map.append(engine)
             elif engine == "ignorant":
@@ -3583,7 +3626,12 @@ async def execute_scan_v2(
                     progress[engine]["error"] = "No phone number for ignorant"
             elif engine == "holehe":
                 if email and str(email).strip():
-                    tasks.append(run_holehe(str(email).strip(), deep=deep_scan))
+                    hh_deep = (
+                        bool(opts.get("holehe_all_modules"))
+                        if opts.get("holehe_all_modules") is not None
+                        else deep_scan
+                    )
+                    tasks.append(run_holehe(str(email).strip(), deep=hh_deep))
                     task_map.append(engine)
                 else:
                     progress[engine]["status"] = "skipped"
