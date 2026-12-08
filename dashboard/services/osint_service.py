@@ -60,17 +60,19 @@ def _status_variants(value: str) -> List[str]:
     return list(dict.fromkeys([low, low.capitalize(), low.upper(), raw]))
 
 
-def _lookup_phone_for_term(doc: Dict[str, Any], term: str) -> Optional[str]:
-    """Prefer the number the operator actually searched, otherwise the defendant line."""
-    defendant = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
-    indemnitor = str(doc.get("indemnitor_phone") or "").strip()
-    term_digits = _digits_only(term)
-    if len(term_digits) >= 7:
-        ind_digits = _digits_only(indemnitor)
-        def_digits = _digits_only(defendant)
-        if term_digits in ind_digits and term_digits not in def_digits:
-            return indemnitor or None
-    return defendant or indemnitor or None
+_SKIP_PHONE_PAGE = 25
+
+
+def _text_has_term(value: Any, term: str) -> bool:
+    needle = (term or "").strip().lower()
+    return bool(needle) and needle in str(value or "").lower()
+
+
+def _phone_has_term(phone: str, term: str) -> bool:
+    digits = _digits_only(term)
+    if len(digits) < 7:
+        return False
+    return digits in _digits_only(phone)
 
 OSINT_WORKER_URL = os.getenv("OSINT_WORKER_URL", "http://osint-worker:5065").rstrip("/")
 OSINT_WORKER_KEY = os.getenv("OSINT_WORKER_KEY", "").strip()
@@ -309,6 +311,7 @@ class OSINTService:
                     "booking_number": 1, "poa_number": 1, "case_number": 1,
                     "county": 1, "status": 1, "bond_amount": 1,
                     "defendant_phone": 1, "phone": 1, "indemnitor_phone": 1,
+                    "indemnitor_name": 1, "indemnitor_id": 1, "indemnitor_email": 1,
                     "defendant_email": 1, "email": 1,
                     "license_plate": 1, "vehicle_plate": 1, "social_handles": 1, "usernames": 1,
                 },
@@ -316,24 +319,60 @@ class OSINTService:
             async for doc in cursor:
                 name = str(doc.get("defendant_name") or doc.get("full_name") or "").strip()
                 sid = str(doc.get("defendant_id") or doc.get("_id") or "")
-                key = ("defendant", name.lower() or sid)
-                if not name or key in seen:
-                    continue
-                seen.add(key)
-                bond_rows.append({
+                def_phone = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
+                ind_phone = str(doc.get("indemnitor_phone") or "").strip()
+                ind_name = str(doc.get("indemnitor_name") or "").strip()
+                ind_id = str(doc.get("indemnitor_id") or "").strip()
+                shared = {
                     "source": "active_bond",
-                    "subject_type": "defendant",
-                    "subject_id": sid,
-                    "full_name": name,
-                    "phone": _lookup_phone_for_term(doc, term),
-                    "email": str(doc.get("defendant_email") or doc.get("email") or "").strip() or None,
-                    "usernames": _extract_handles(doc),
-                    "license_plate": str(doc.get("license_plate") or doc.get("vehicle_plate") or "").strip() or None,
                     "status": str(doc.get("status") or "active"),
                     "county": str(doc.get("county") or ""),
                     "bond_amount": doc.get("bond_amount") or 0,
                     "case_number": str(doc.get("case_number") or doc.get("poa_number") or doc.get("booking_number") or ""),
-                })
+                }
+                hit_defendant = (
+                    _text_has_term(name, term)
+                    or _text_has_term(doc.get("full_name"), term)
+                    or _phone_has_term(def_phone, term)
+                    or any(
+                        _text_has_term(doc.get(field), term)
+                        for field in ("booking_number", "poa_number", "case_number")
+                    )
+                )
+                hit_indemnitor = _text_has_term(ind_name, term) or _phone_has_term(ind_phone, term)
+                # A case-number hit belongs to the bond. Each party still keeps
+                # their own phone. An indemnitor-only hit must not reuse the
+                # defendant's id, email, handles, or plate.
+                if hit_defendant or not hit_indemnitor:
+                    key = ("defendant", name.lower() or sid)
+                    if name and key not in seen:
+                        seen.add(key)
+                        bond_rows.append({
+                            **shared,
+                            "subject_type": "defendant",
+                            "subject_id": sid,
+                            "full_name": name,
+                            "phone": def_phone or None,
+                            "email": str(doc.get("defendant_email") or doc.get("email") or "").strip() or None,
+                            "usernames": _extract_handles(doc),
+                            "license_plate": str(doc.get("license_plate") or doc.get("vehicle_plate") or "").strip() or None,
+                            "role": "defendant",
+                        })
+                if hit_indemnitor:
+                    ind_key = ("indemnitor", (ind_name or ind_id or ind_phone).lower())
+                    if ind_key not in seen and (ind_name or ind_phone):
+                        seen.add(ind_key)
+                        bond_rows.append({
+                            **shared,
+                            "subject_type": "indemnitor",
+                            "subject_id": ind_id,
+                            "full_name": ind_name or "Indemnitor",
+                            "phone": ind_phone or None,
+                            "email": str(doc.get("indemnitor_email") or "").strip() or None,
+                            "usernames": [],
+                            "license_plate": None,
+                            "role": "indemnitor",
+                        })
         except Exception:
             pass
 
@@ -448,7 +487,7 @@ class OSINTService:
         projection = {
             "defendant_name": 1, "full_name": 1, "defendant_id": 1,
             "defendant_phone": 1, "phone": 1, "indemnitor_phone": 1,
-            "indemnitor_name": 1, "county": 1, "status": 1,
+            "indemnitor_name": 1, "indemnitor_id": 1, "county": 1, "status": 1,
         }
         phone_or = {
             "$or": [
@@ -469,36 +508,62 @@ class OSINTService:
             display = label or ("Indemnitor" if role == "indemnitor" else "Defendant")
             if role == "indemnitor":
                 display = f"{display} (indemnitor)"
+            if role == "indemnitor":
+                subject_id = str(doc.get("indemnitor_id") or "").strip()
+                subject_type = "indemnitor"
+            else:
+                subject_id = str(doc.get("defendant_id") or doc.get("_id") or "")
+                subject_type = "defendant"
             out.append({
                 "phone": cleaned,
                 "label": display,
                 "role": role,
-                "subject_id": str(doc.get("defendant_id") or doc.get("_id") or ""),
+                "subject_type": subject_type,
+                "subject_id": subject_id,
                 "county": str(doc.get("county") or ""),
                 "status": str(doc.get("status") or "active"),
             })
 
         async def _consume(query: Dict[str, Any]) -> None:
-            if len(out) >= limit:
-                return
-            cursor = bonds_col.find(query, projection).sort("updated_at", -1).limit(limit)
-            async for doc in cursor:
-                if len(out) >= limit:
+            """Page a status until the batch is full or that status is exhausted.
+
+            The cap counts unique usable numbers, not bond documents. Duplicate
+            or too-short numbers must not hide an older distinct number in the
+            same status.
+            """
+            skip_n = 0
+            while len(out) < limit:
+                cursor = (
+                    bonds_col.find(query, projection)
+                    .sort("updated_at", -1)
+                    .skip(skip_n)
+                    .limit(_SKIP_PHONE_PAGE)
+                )
+                page: List[Dict[str, Any]] = []
+                async for doc in cursor:
+                    page.append(doc)
+                if not page:
                     return
-                name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
-                _push(
-                    doc,
-                    str(doc.get("defendant_phone") or doc.get("phone") or ""),
-                    role="defendant",
-                    label=name,
-                )
-                ind_name = str(doc.get("indemnitor_name") or name).strip()
-                _push(
-                    doc,
-                    str(doc.get("indemnitor_phone") or ""),
-                    role="indemnitor",
-                    label=ind_name,
-                )
+                for doc in page:
+                    if len(out) >= limit:
+                        return
+                    name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
+                    _push(
+                        doc,
+                        str(doc.get("defendant_phone") or doc.get("phone") or ""),
+                        role="defendant",
+                        label=name,
+                    )
+                    ind_name = str(doc.get("indemnitor_name") or "").strip()
+                    _push(
+                        doc,
+                        str(doc.get("indemnitor_phone") or ""),
+                        role="indemnitor",
+                        label=ind_name or "Indemnitor",
+                    )
+                skip_n += len(page)
+                if len(page) < _SKIP_PHONE_PAGE:
+                    return
 
         for status in _SKIP_STATUS_PRIORITY:
             await _consume({"status": {"$in": _status_variants(status)}, **phone_or})

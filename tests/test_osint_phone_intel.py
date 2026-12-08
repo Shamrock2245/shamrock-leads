@@ -554,7 +554,7 @@ def test_phone_intel_suite_frontend_and_docker_contracts():
         'id="piChkSpiderfoot"',
         'id="piChkSerpApi"',
         "sl-osint.css?v=7",
-        "sl-osint.js?v=15",
+        "sl-osint.js?v=16",
     ):
         assert el_id in html, f"Missing {el_id} in dashboard/index.html"
 
@@ -627,18 +627,28 @@ def test_select_ignorant_websites_fails_closed():
 class _AsyncCursor:
     def __init__(self, docs):
         self.docs = list(docs)
+        self._skip = 0
+        self._limit = None
 
     def sort(self, key, direction=1):
         self.docs.sort(key=lambda d: str(d.get(key) or ""), reverse=int(direction) < 0)
         return self
 
+    def skip(self, n):
+        self._skip = int(n)
+        return self
+
     def limit(self, n):
-        self.docs = self.docs[: int(n)]
+        self._limit = int(n)
         return self
 
     def __aiter__(self):
+        docs = self.docs[self._skip:]
+        if self._limit is not None:
+            docs = docs[: self._limit]
+
         async def _gen():
-            for doc in self.docs:
+            for doc in docs:
                 yield doc
 
         return _gen()
@@ -712,6 +722,7 @@ async def test_skip_phone_batch_prioritizes_forfeited_and_includes_indemnitor():
             "status": "Forfeited",
             "indemnitor_phone": "(239) 555-0299",
             "indemnitor_name": "Pat Cosigner",
+            "indemnitor_id": "ind-pat",
             "updated_at": "2020-01-01",
         },
     ]
@@ -725,7 +736,9 @@ async def test_skip_phone_batch_prioritizes_forfeited_and_includes_indemnitor():
     rows = await _rows()
     assert rows[0]["status"] == "Forfeited"
     assert rows[0]["role"] == "indemnitor"
-    assert rows[0]["subject_id"] == "forf-1"
+    assert rows[0]["subject_type"] == "indemnitor"
+    assert rows[0]["subject_id"] == "ind-pat"
+    assert rows[0]["subject_id"] != "forf-1"
     assert "0299" in "".join(ch for ch in rows[0]["phone"] if ch.isdigit())
     roles = {(r["role"], "".join(ch for ch in r["phone"] if ch.isdigit())[-4:]) for r in rows}
     assert ("defendant", "0301") in roles
@@ -733,6 +746,44 @@ async def test_skip_phone_batch_prioritizes_forfeited_and_includes_indemnitor():
     assert all("0888" not in "".join(ch for ch in r["phone"] if ch.isdigit()) for r in rows)
     assert rows[0]["status"].lower() == "forfeited"
     assert all(r["status"].lower() != "active" or rows.index(r) > 0 for r in rows)
+    indemnitor_rows = [r for r in rows if r["role"] == "indemnitor" and r["label"].startswith("Indy")]
+    assert indemnitor_rows and indemnitor_rows[0]["subject_id"] == ""
+    assert indemnitor_rows[0]["subject_id"] != "dual"
+
+
+@pytest.mark.asyncio
+async def test_skip_phone_batch_pages_past_duplicate_numbers():
+    """Twenty-plus copies of one forfeited number must not hide the next distinct one."""
+    docs = []
+    for i in range(30):
+        docs.append({
+            "defendant_name": f"Dup {i}",
+            "defendant_id": f"dup-{i}",
+            "status": "forfeited",
+            "defendant_phone": "2395550001",
+            "updated_at": f"2026-11-{i + 1:02d}",
+        })
+    docs.append({
+        "defendant_name": "Older Distinct",
+        "defendant_id": "old-1",
+        "status": "forfeited",
+        "defendant_phone": "2395550002",
+        "updated_at": "2020-01-01",
+    })
+    docs.append({
+        "defendant_name": "Active Filler",
+        "defendant_id": "act-1",
+        "status": "active",
+        "defendant_phone": "2395550003",
+        "updated_at": "2026-12-31",
+    })
+    svc = OSINTService()
+    svc._get_db = lambda: {"active_bonds": _FakeBonds(docs)}  # type: ignore[method-assign]
+    rows = await svc.get_skip_phone_batch(limit=2)
+    last4 = ["".join(ch for ch in r["phone"] if ch.isdigit())[-4:] for r in rows]
+    assert last4 == ["0001", "0002"]
+    assert all(r["status"] == "forfeited" for r in rows)
+    assert all(r["subject_type"] == "defendant" for r in rows)
 
 
 @pytest.mark.asyncio
@@ -743,7 +794,13 @@ async def test_subject_lookup_ranks_forfeited_and_matches_indemnitor_phone():
             "defendant_id": "ann",
             "status": "active",
             "defendant_phone": "2395550101",
+            "defendant_email": "ann@example.test",
+            "social_handles": ["annsmith"],
+            "license_plate": "ABC123",
             "indemnitor_phone": "(239) 555-0199",
+            "indemnitor_name": "Pat Cosigner",
+            "indemnitor_id": "ind-pat",
+            "indemnitor_email": "pat@example.test",
         },
         {
             "defendant_name": "Bob Smith",
@@ -764,8 +821,22 @@ async def test_subject_lookup_ranks_forfeited_and_matches_indemnitor_phone():
     assert ranked[0]["status"] == "forfeited"
 
     by_phone = await svc.lookup_subjects("555-0199", limit=5)
-    assert by_phone and by_phone[0]["full_name"] == "Ann Smith"
+    assert len(by_phone) == 1
+    assert by_phone[0]["subject_type"] == "indemnitor"
+    assert by_phone[0]["full_name"] == "Pat Cosigner"
+    assert by_phone[0]["subject_id"] == "ind-pat"
+    assert by_phone[0]["subject_id"] != "ann"
+    assert by_phone[0]["email"] == "pat@example.test"
+    assert by_phone[0]["usernames"] == []
+    assert by_phone[0]["license_plate"] is None
     assert "0199" in "".join(ch for ch in (by_phone[0]["phone"] or "") if ch.isdigit())
+    assert "0101" not in "".join(ch for ch in (by_phone[0]["phone"] or "") if ch.isdigit())
+
+    as_defendant = await svc.lookup_subjects("Ann Smith", limit=5)
+    assert as_defendant and as_defendant[0]["subject_type"] == "defendant"
+    assert as_defendant[0]["subject_id"] == "ann"
+    assert as_defendant[0]["phone"] == "2395550101"
+    assert all(row["subject_type"] != "indemnitor" for row in as_defendant)
 
 
 def test_phone_recon_error_does_not_echo_the_number(monkeypatch):

@@ -221,6 +221,10 @@
         navigator.clipboard.writeText(val).then(() => toast('Copied', 'success')).catch(() => {});
       } else if (act === 'trape-phone') {
         sendPhoneToTrape(val, extra);
+        const kind = btn.getAttribute('data-osint-kind');
+        if ($('trapeSubjectType') && (kind === 'indemnitor' || kind === 'defendant')) {
+          $('trapeSubjectType').value = kind;
+        }
       } else if (act === 'open-scan') {
         switchSubtab('scan');
         openScan(val);
@@ -2487,7 +2491,7 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
             <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="phone" data-osint-value="${_attr(meta.e164 || row.phone)}">🔄 Full Skip-Trace</button>
-            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-kind="${_attr(row.role || 'defendant')}" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
           </div>
         </div>
         <div class="osint-exif-summary-grid">${kvCards}</div>
