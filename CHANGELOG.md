@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-08 (Unified Passive Phone Intelligence Suite — PhoneInfoga, Ignorant, phonsint, SearchPhone, PhoneIntel & SpiderFoot)
+
+### Added
+- **Unified Passive Phone Intelligence Engine (`osint-worker/phone_intel.py`, `osint-worker/runners.py`, `osint-worker/main.py`, `osint-worker/Dockerfile`):**
+  - Consolidated the ethical public-data capabilities of **PhoneInfoga** (E.164/RFC3966/national parsing, validation, region, carrier, line type, timezones, and 5-category multi-format Google/DuckDuckGo/Bing/Directory dorks), **PhoneIntel** (VoIP/burner flight-risk heuristics, Tellows/SpamCalls community reputation, OpenStreetMap Nominatim area-code geocoding, and batch processing), **SearchPhone** (Reddit public mentions, GitHub public code/issues mentions, Hudson Rock Cavalier infostealer exposure, plus optional Veriphone/Numverify carrier & SerpAPI live web search), and **phonsint** (silent passive recon with zero SMS/2FA alerts).
+  - Upgraded `run_ignorant(phone, *, platforms=...)` for selectable platform toggles (`instagram`, `snapchat`, `amazon`), registered `phone_intel` as the 14th live worker engine with Dockerfile build-time verification, and added `POST /v2/phone/batch` (1–25 phone numbers with concurrency control and optional Ignorant + SpiderFoot correlation).
+- **Dashboard Phone Intelligence Backend (`dashboard/models/osint.py`, `dashboard/services/osint_service.py`, `dashboard/services/osint_report.py`, `dashboard/routers/osint_api.py`):**
+  - Added `EngineType.phone_intel`, `ignorant_platforms` & `phone_intel_options` on `OSINTCliOptions`, auto-inclusion of `phone_intel` when `phone` is supplied in `run_scan`, admin-gated `GET /api/osint/phone/skip-batch` (prioritized `forfeited`/`alert`/`monitoring`/`active` bond phones), and admin-gated `POST /api/osint/phone/recon` with PII-free audit logging.
+- **Zero-Coding Phone Intelligence Suite UI (`dashboard/index.html`, `dashboard/sl-osint.css`, `dashboard/sl-osint.js`):**
+  - Added the 5th accessible OSINT subtab **`📞 Phone Intel Suite`** featuring Single vs Batch (≤25) mode, **1-Click Load Active / Forfeited Bond Phones**, `.txt`/`.csv` upload, 3 presets (`Standard Silent Recon`, `Burner / VoIP Audit`, `Full Max Recon (+SpiderFoot)`), 10 clickable intelligence-source checkboxes, Ignorant platform toggle pills, an interactive **Leaflet OpenStreetMap** plotting approximate area-code regions by burner-risk color, 5-category 1-click dork launch pills, 1-click **Send to Trape Lure**, and CSV (formula-injection neutralized) + JSON case-file export.
+
+### Tests
+- `tests/test_osint_phone_intel.py` (registered in CI).
+
 ## [Unreleased] — 2026-12-08 (OSINT Skip-Trace Workstation Overhaul & Clickable CLI Studio)
 
 ### Added

@@ -57,6 +57,7 @@ _ENGINE_KEYS = (
     "toutatis",
     "instaloader",
     "exiftool",
+    "phone_intel",
     "ghunt",
     "h8mail",
 )
@@ -389,6 +390,80 @@ class OSINTService:
         out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
         return out[:limit]
 
+    async def get_skip_phone_batch(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Pull prioritized active/alert/forfeited bond phone numbers for 1-click batch recon."""
+        db = self._get_db()
+        bonds_col = db["active_bonds"]
+        out: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        cursor = bonds_col.find(
+            {
+                "status": {"$nin": ["exonerated", "Exonerated", "closed", "Closed"]},
+                "$or": [
+                    {"defendant_phone": {"$exists": True, "$ne": ""}},
+                    {"phone": {"$exists": True, "$ne": ""}},
+                ],
+            },
+            {
+                "defendant_name": 1, "full_name": 1, "defendant_id": 1,
+                "defendant_phone": 1, "phone": 1, "county": 1,
+                "status": 1, "poa_number": 1, "case_number": 1,
+            },
+        ).limit(limit * 3)
+        async for doc in cursor:
+            phone = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
+            digits = "".join(ch for ch in phone if ch.isdigit())
+            if len(digits) < 10 or digits in seen:
+                continue
+            seen.add(digits)
+            name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
+            out.append({
+                "phone": phone,
+                "label": name,
+                "subject_id": str(doc.get("defendant_id") or doc.get("_id") or ""),
+                "county": str(doc.get("county") or ""),
+                "status": str(doc.get("status") or "active"),
+            })
+        priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3}
+        out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
+        return out[:limit]
+
+    async def run_phone_batch(self, payload: Dict[str, Any], actor: str = "admin") -> Dict[str, Any]:
+        """Forward passive single/batch phone recon to osint-worker and audit without PII."""
+        timeout_s = min(OSINT_WORKER_TIMEOUT, 240.0)
+        async with httpx.AsyncClient(timeout=timeout_s) as client:
+            r = await client.post(
+                f"{OSINT_WORKER_URL}/v2/phone/batch",
+                headers=_worker_headers(),
+                json=payload,
+            )
+            if r.status_code >= 400:
+                detail = r.text[:300]
+                try:
+                    detail = r.json().get("detail", detail)
+                except Exception:
+                    pass
+                raise RuntimeError(f"Phone recon worker failed HTTP {r.status_code}: {detail}")
+            data = r.json()
+
+        summary = data.get("summary") or {}
+        await AuditService.log_event(
+            entity_type="osint_phone_recon",
+            entity_id="batch" if len(payload.get("items") or []) > 1 else "single",
+            action="osint_phone_recon_completed",
+            details={
+                "count": int(summary.get("total") or 0),
+                "high_burner_risk": int(summary.get("high_burner_risk") or 0),
+                "silent_social_hits": int(summary.get("silent_social_hits") or 0),
+                "run_ignorant": bool(payload.get("run_ignorant")),
+                "run_spiderfoot": bool(payload.get("run_spiderfoot")),
+            },
+            actor=actor,
+            actor_type="admin",
+            event_context="osint_intelligence",
+        )
+        return data
+
     # ── Scan Orchestration ────────────────────────────────────────────────────
 
     async def run_scan(self, req: OSINTScanRequest, actor: str = "admin") -> str:
@@ -421,10 +496,12 @@ class OSINTService:
             if usernames and "toutatis" not in engines_list:
                 engines_list.append("toutatis")
 
-        # Phone present → ensure Ignorant is in the plan (UI usually does this;
-        # cover API/automation callers that only pass engines=[maigret]).
-        if req.phone and str(req.phone).strip() and "ignorant" not in engines_list:
-            engines_list.append("ignorant")
+        # Phone present → ensure Ignorant + Phone Intel Suite are in the plan
+        if req.phone and str(req.phone).strip():
+            if "ignorant" not in engines_list:
+                engines_list.append("ignorant")
+            if "phone_intel" not in engines_list:
+                engines_list.append("phone_intel")
 
         # Email present → Holehe + h8mail. GHunt is opt-in until worker login exists
         # (UI auto-selects GHunt when creds_configured).

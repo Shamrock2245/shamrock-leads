@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import httpx
 
+from phone_intel import run_phone_intel
+
 from defaults import (
     BLACKBIRD_TIMEOUT,
     HIBF_BASE_URL,
@@ -703,6 +705,17 @@ def probe_tools() -> Dict[str, Any]:
     exiftool_version = "installed" if exiftool_ok else None
     exiftool_error = None if exiftool_ok else "not found — install with apt-get install -y exiftool"
 
+    # Unified Phone Intel Suite (PhoneInfoga + PhoneIntel + SearchPhone + phonsint passive recon)
+    phone_intel_ok = False
+    phone_intel_version = None
+    phone_intel_error = None
+    try:
+        import phonenumbers as _pn  # noqa: F401
+        phone_intel_ok = True
+        phone_intel_version = getattr(_pn, "__version__", "installed")
+    except Exception as exc:
+        phone_intel_error = f"phonenumbers unavailable: {exc}"
+
     ghunt_cmd = resolve_ghunt()
     ghunt_pkg = False
     ghunt_version = None
@@ -843,6 +856,19 @@ def probe_tools() -> Dict[str, Any]:
             "error": exiftool_error,
             "note": "Image URL/file → EXIF metadata, camera fingerprinting & GPS reverse geocoding.",
         },
+        "phone_intel": {
+            "available": phone_intel_ok,
+            "path": "native:phone_intel (phonenumbers + dorks + Reddit/GitHub/HudsonRock/Tellows/OSM)",
+            "version": phone_intel_version,
+            "error": phone_intel_error,
+            "apis_configured": {
+                "veriphone": bool((os.getenv("VERIPHONE_API_KEY") or "").strip()),
+                "numverify": bool((os.getenv("NUMVERIFY_API_KEY") or "").strip()),
+                "serpapi": bool((os.getenv("SERPAPI_KEY") or "").strip()),
+                "github": bool((os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()),
+            },
+            "note": "Unified passive phone recon (PhoneInfoga + PhoneIntel + SearchPhone + phonsint). Never sends SMS.",
+        },
         "ghunt": {
             "available": ghunt_ok,
             "package_installed": ghunt_pkg,
@@ -878,6 +904,7 @@ def probe_tools() -> Dict[str, Any]:
             or toutatis_ok
             or instaloader_ok
             or exiftool_ok
+            or phone_intel_ok
             or ghunt_ok
             or h8mail_ok
         ),
@@ -2736,7 +2763,11 @@ async def run_exiftool(
                 pass
 
 
-async def run_ignorant(phone: str) -> Dict[str, Any]:
+async def run_ignorant(
+    phone: str,
+    *,
+    platforms: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
     Run Ignorant phone-registration checks (Instagram, Snapchat, Amazon).
 
@@ -2777,6 +2808,11 @@ async def run_ignorant(phone: str) -> Dict[str, Any]:
     try:
         modules = import_submodules("ignorant.modules")
         websites = get_functions(modules)
+        if platforms:
+            allow = {str(p).strip().lower() for p in platforms if str(p).strip()}
+            filtered = [w for w in websites if getattr(w, "__name__", "").lower() in allow]
+            if filtered:
+                websites = filtered
         if not websites:
             result_meta["error"] = "ignorant: no modules discovered"
             return result_meta
@@ -3619,11 +3655,24 @@ async def execute_scan_v2(
                 task_map.append(engine)
             elif engine == "ignorant":
                 if phone and str(phone).strip():
-                    tasks.append(run_ignorant(str(phone).strip()))
+                    tasks.append(run_ignorant(
+                        str(phone).strip(),
+                        platforms=opts.get("ignorant_platforms"),
+                    ))
                     task_map.append(engine)
                 else:
                     progress[engine]["status"] = "skipped"
                     progress[engine]["error"] = "No phone number for ignorant"
+            elif engine == "phone_intel":
+                if phone and str(phone).strip():
+                    tasks.append(run_phone_intel(
+                        str(phone).strip(),
+                        options=opts.get("phone_intel_options"),
+                    ))
+                    task_map.append(engine)
+                else:
+                    progress[engine]["status"] = "skipped"
+                    progress[engine]["error"] = "No phone number for phone_intel"
             elif engine == "holehe":
                 if email and str(email).strip():
                     hh_deep = (
@@ -3777,7 +3826,16 @@ async def execute_scan_v2(
 
         all_accounts.extend(accounts)
         all_entities.extend(entities)
+        if result.get("geo_points"):
+            geo_points.extend(result["geo_points"])
         raw_outputs[engine] = result.get("raw") or {}
+
+        if engine == "phone_intel" and ok:
+            pi = result.get("phone_intel") or {}
+            tool_results[engine].update({
+                "phone_intel": pi,
+                "burner_risk": pi.get("burner_risk"),
+            })
 
         # ExifTool returns GPS / camera metadata instead of accounts/entities.
         # Surface it so the report, quick test, Geo/EXIF inspector, and recovery dossier can show it.

@@ -46,6 +46,7 @@ from dashboard.models.osint import (
     FindingRelevanceUpdate,
     OSINTCliOptions,
     OSINTScanRequest,
+    PhoneReconRequest,
     SubjectType,
     TrapeSessionRequest,
 )
@@ -147,6 +148,47 @@ async def osint_subject_lookup(
     svc = get_osint_service()
     results = await svc.lookup_subjects(q, limit=limit)
     return {"results": results, "count": len(results)}
+
+
+@router.get("/phone/skip-batch", summary="Load prioritized skip / active bond phone numbers for batch recon")
+async def osint_phone_skip_batch(
+    request: Request,
+    limit: int = Query(20, ge=1, le=25),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """Admin-only loader returning active/alert/forfeited bond phone numbers for 1-click batch recon."""
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    items = await svc.get_skip_phone_batch(limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/phone/recon", summary="Run unified passive Phone Intelligence Suite (single or batch)")
+async def osint_phone_recon(
+    body: PhoneReconRequest,
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """
+    Execute unified passive phone recon (PhoneInfoga + PhoneIntel + SearchPhone +
+    phonsint silent checks + Ignorant + optional SpiderFoot) on 1 to 25 numbers.
+    Never sends SMS or triggers 2FA.
+    """
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    probe = svc.probe_tools()
+    if not probe.get("ready_for_scans"):
+        raise HTTPException(
+            status_code=503,
+            detail="OSINT worker not ready for phone recon (ready_for_scans=false).",
+        )
+    try:
+        return await svc.run_phone_batch(body.model_dump(), actor="admin")
+    except Exception as exc:
+        log.error("Phone recon failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=f"Phone recon failed: {exc}") from exc
 
 
 @router.post("/ghunt/login", summary="Save GHunt Companion session onto the OSINT worker")

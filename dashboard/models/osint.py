@@ -33,6 +33,7 @@ class EngineType(str, Enum):
     toutatis = "toutatis"
     instaloader = "instaloader"
     exiftool = "exiftool"
+    phone_intel = "phone_intel"
     ghunt = "ghunt"
     h8mail = "h8mail"
 
@@ -112,6 +113,31 @@ class OSINTCliOptions(BaseModel):
     spiderfoot_profile: Optional[str] = Field(
         None, description="SpiderFoot scan depth: 'passive' or 'deep'"
     )
+    ignorant_platforms: Optional[List[str]] = Field(
+        None, description="Specific Ignorant platforms to check (instagram, snapchat, amazon)"
+    )
+    phone_intel_options: Optional[Dict[str, Any]] = Field(
+        None, description="Per-source checkboxes for the unified phone_intel suite"
+    )
+
+
+class PhoneReconItem(BaseModel):
+    phone: str = Field(..., min_length=5, max_length=40)
+    label: Optional[str] = Field(None, max_length=120)
+    subject_id: Optional[str] = Field(None, max_length=120)
+    county: Optional[str] = Field(None, max_length=80)
+    status: Optional[str] = Field(None, max_length=40)
+
+
+class PhoneReconRequest(BaseModel):
+    """Run unified passive phone intelligence on 1 to 25 numbers."""
+    items: List[PhoneReconItem] = Field(..., min_length=1, max_length=25)
+    run_phone_intel: bool = True
+    run_ignorant: bool = True
+    ignorant_platforms: Optional[List[str]] = None
+    run_spiderfoot: bool = False
+    spiderfoot_deep: bool = False
+    phone_intel_options: Optional[Dict[str, Any]] = None
 
 
 class OSINTScanRequest(BaseModel):

@@ -1599,6 +1599,236 @@
   box-shadow: 0 8px 26px rgba(16, 185, 129, 0.4);
 }
 
+/* ── Unified Phone Intelligence Suite ─────────────────────────────── */
+.osint-phone-mode-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.osint-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(8, 13, 22, 0.85);
+  border: 1px solid var(--osint-border);
+  border-radius: var(--osint-radius-sm);
+  padding: 9px 11px;
+  color: var(--osint-text);
+  font-family: var(--osint-mono);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.osint-textarea:focus-visible {
+  border-color: var(--osint-border-focus);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.osint-check-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+@media (max-width: 560px) {
+  .osint-check-grid { grid-template-columns: 1fr; }
+}
+
+.osint-check-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid var(--osint-border);
+  background: rgba(8, 13, 22, 0.72);
+  cursor: pointer;
+  transition: var(--osint-transition);
+}
+
+.osint-check-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.osint-check-card:has(input:checked) {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+.osint-check-card input[type="checkbox"] {
+  margin-top: 2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--osint-accent);
+  flex-shrink: 0;
+}
+
+.osint-check-card span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.osint-check-card strong {
+  font-size: 0.7rem;
+  color: var(--osint-text);
+  line-height: 1.25;
+}
+
+.osint-check-card small {
+  font-size: 0.6rem;
+  color: var(--osint-muted);
+  line-height: 1.25;
+}
+
+.osint-phone-map {
+  width: 100%;
+  height: 260px;
+  border-radius: 9px;
+  border: 1px solid var(--osint-border);
+  background: #060b14;
+  z-index: 1;
+}
+
+.osint-phone-result-card {
+  background: rgba(8, 13, 22, 0.82);
+  border: 1px solid var(--osint-border-strong);
+  border-radius: 12px;
+  padding: 15px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.osint-phone-result-card.risk-high {
+  border-color: rgba(248, 113, 113, 0.55);
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.18);
+}
+
+.osint-phone-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--osint-border);
+}
+
+.osint-burner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.osint-burner-badge.low {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--osint-accent-bright);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.osint-burner-badge.medium {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+}
+
+.osint-burner-badge.high {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+}
+
+.osint-dork-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.osint-dork-cat {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--osint-border);
+  border-radius: 9px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.osint-dork-cat-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #7dd3fc;
+}
+
+.osint-dork-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.osint-dork-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  min-height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.1);
+  color: #bae6fd;
+  font-size: 0.67rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: var(--osint-transition);
+}
+
+.osint-dork-pill:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: var(--osint-info);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.osint-phone-mentions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.osint-phone-source-box {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--osint-border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 0.71rem;
+}
+
+.osint-phone-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 700;
+  margin-bottom: 5px;
+  color: var(--osint-text);
+}
+
 .osint-dossier-card {
   margin-top: 12px;
   padding: 12px;

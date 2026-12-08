@@ -30,6 +30,11 @@
   let _pkgFilter = 'all';
   let _lookupResults = [];
   let _loadedSubject = null;
+  let _phoneMode = 'single';
+  let _phoneLastResults = null;
+  let _phoneMap = null;
+  let _phoneMapLayer = null;
+  let _ignorantPlatforms = new Set(['instagram', 'snapchat', 'amazon']);
   let _cliOptions = {
     maigret_site_timeout: 12,
     maigret_all_sites: false,
@@ -88,6 +93,14 @@
     clearScanForm,
     loadSubjectFromLookup,
     clearLoadedSubject,
+    setPhoneMode,
+    applyPhonePreset,
+    toggleIgnorantPlatform,
+    loadSkipPhoneBatch,
+    runPhoneSuite,
+    exportPhoneResultsCSV,
+    exportPhoneResultsJSON,
+    sendPhoneToTrape,
   };
 
   // ── Helpers ────────────────────────────────────────────────────────
@@ -208,6 +221,23 @@
       dropzoneId: null,
       onFile: (file) => _setScanImageFile(file),
     });
+    const batchFileInput = $('osintPhoneBatchFile');
+    if (batchFileInput) {
+      batchFileInput.addEventListener('change', () => {
+        const f = batchFileInput.files && batchFileInput.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = String(reader.result || '').trim();
+          if ($('osintPhoneBatchInput') && text) {
+            $('osintPhoneBatchInput').value = text;
+            toast(`Loaded phone list from ${f.name}`, 'success');
+          }
+        };
+        reader.readAsText(f);
+        batchFileInput.value = '';
+      });
+    }
     document.addEventListener('paste', (e) => {
       const tab = $('tabOSINT');
       if (!tab || tab.offsetParent === null) return;
@@ -317,10 +347,12 @@
     if ($('osintUsernames')) $('osintUsernames').value = (item.usernames || []).join(', ');
     if ($('osintPlate')) $('osintPlate').value = item.license_plate || '';
 
-    // Pre-fill Trape Lure too for instant skip-trace handoff
+    // Pre-fill Trape Lure & Phone Intel Suite too for instant skip-trace handoff
     if ($('trapeSubjectId')) $('trapeSubjectId').value = item.full_name || item.subject_id || '';
     if ($('trapeSubjectType')) $('trapeSubjectType').value = item.subject_type || 'defendant';
     if ($('trapeSubjectPhone') && item.phone) $('trapeSubjectPhone').value = item.phone;
+    if ($('osintPhoneSingleInput') && item.phone) $('osintPhoneSingleInput').value = item.phone;
+    if ($('osintPhoneSingleLabel')) $('osintPhoneSingleLabel').value = item.full_name || '';
 
     const dd = $('osintSubjectSearchResults');
     if (dd) dd.hidden = true;
@@ -405,7 +437,7 @@
     const authOk = _toolStatus.worker_auth_ok === true;
     const ready = _toolStatus.ready_for_scans === true;
     const trape = _toolStatus.trape || {};
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     const live = engines.filter(id => _engineAvailable(_toolStatus[id]));
     const pending = [];
     if ((_toolStatus.toutatis || {}).package_installed && !_engineAvailable(_toolStatus.toutatis)) {
@@ -453,7 +485,7 @@
     const container = $('osintEnginePills');
     if (!container || !_toolStatus) return;
 
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     container.innerHTML = engines.map(eng => {
       const info = _toolStatus[eng] || {};
       const available = _engineAvailable(info);
@@ -463,7 +495,9 @@
       const version = info.version ? ` v${info.version}` : '';
       const note = info.note ? ` — ${info.note}` : '';
       const sess = needsSession ? (eng === 'ghunt' ? ' — needs ghunt login' : ' — needs INSTAGRAM_SESSION_ID') : '';
-      const label = eng === 'tookie' ? '🚀 Tookie-OSINT' : eng.charAt(0).toUpperCase() + eng.slice(1);
+      const label = eng === 'tookie'
+        ? '🚀 Tookie-OSINT'
+        : (eng === 'phone_intel' ? '📞 Phone Intel' : eng.charAt(0).toUpperCase() + eng.slice(1));
       return `<span class="osint-engine-pill ${cls}" title="${eng}${version}${info.error ? ' — ' + info.error : ''}${note}${sess}">
         <span class="dot"></span>${label}${version}
       </span>`;
@@ -504,6 +538,7 @@
       { id: 'blackbird', cat: 'username', needs: 'Username or Email', name: '🐦 Blackbird', rank: 'Email/User', desc: 'WhatsMyName rapid username & email footprinting with zero-noise filtering.' },
       { id: 'spiderfoot', cat: 'phone', needs: 'Email / Phone / Name', name: '🕷️ SpiderFoot', rank: 'OSINT Suite', desc: 'Multi-source entity graph linking emails, phones, names, domains, and profiles.' },
       { id: 'ignorant', cat: 'phone', needs: 'Phone Number', name: '📱 Ignorant', rank: 'Phone Check', desc: 'Silent phone check on Instagram, Snapchat & Amazon (never texts the subject).' },
+      { id: 'phone_intel', cat: 'phone', needs: 'Phone Number', name: '📞 Phone Intel Suite', rank: 'All-in-One', desc: 'Unified PhoneInfoga + PhoneIntel + SearchPhone + phonsint: carrier, VoIP/burner risk, 5-category dorks, Reddit/GitHub/HudsonRock/Tellows & OSM region map.' },
       { id: 'holehe', cat: 'email', needs: 'Email Address', name: '✉️ Holehe', rank: 'Email Check', desc: 'Silent email registration check across 120+ websites & apps (never emails the subject).' },
       { id: 'ghunt', cat: 'email', needs: 'Gmail / Google Email', name: '🔎 GHunt', rank: 'Google Account', desc: 'Gmail → Google Maps reviews, GAIA ID, photos & linked Google services.' },
       { id: 'h8mail', cat: 'email', needs: 'Email Address', name: '🕳️ h8mail', rank: 'Breach Hunt', desc: 'Checks email against breach/dump sources & Hunter.io (passwords never logged).' },
@@ -546,7 +581,9 @@
 
       const actionBtn = item.id === 'trape'
         ? `<button type="button" class="matrix-run-btn" onclick="SLOSINT.switchSubtab('trape')">📍 Open Lure Studio</button>`
-        : `<button type="button" class="matrix-run-btn" ${avail ? '' : 'disabled'} onclick="SLOSINT.testEngineFromMatrix('${item.id}')">▶ Run Tool</button>`;
+        : (item.id === 'phone_intel'
+          ? `<button type="button" class="matrix-run-btn" onclick="SLOSINT.switchSubtab('phone')">📞 Open Phone Suite</button>`
+          : `<button type="button" class="matrix-run-btn" ${avail ? '' : 'disabled'} onclick="SLOSINT.testEngineFromMatrix('${item.id}')">▶ Run Tool</button>`);
 
       return `<div class="osint-matrix-card ${isTop ? 'ranked-top' : ''}">
         <div class="matrix-header">
@@ -640,7 +677,7 @@
         ['holehe', 'h8mail', 'blackbird'].forEach(e => _selectedEngines.add(e));
         if (_engineAvailable(_toolStatus?.ghunt)) _selectedEngines.add('ghunt');
       }
-      if (phone && phone.replace(/\D/g, '').length >= 10) ['ignorant', 'spiderfoot'].forEach(e => _selectedEngines.add(e));
+      if (phone && phone.replace(/\D/g, '').length >= 10) ['ignorant', 'phone_intel', 'spiderfoot'].forEach(e => _selectedEngines.add(e));
       if (plate) _selectedEngines.add('hibf');
       if (img || _scanImageFile) _selectedEngines.add('exiftool');
       if (!_selectedEngines.size) _selectedEngines.add('maigret');
@@ -658,10 +695,10 @@
       $('osintEmail')?.focus();
       toast('Armed Email → Maps, Logins & Breaches', 'success');
     } else if (mode === 'phone') {
-      _selectedEngines = new Set(['ignorant', 'spiderfoot']);
+      _selectedEngines = new Set(['ignorant', 'phone_intel', 'spiderfoot']);
       _spotlightFields(['osintPhoneField']);
       $('osintPhone')?.focus();
-      toast('Armed Silent Phone Pivot (never notifies subject)', 'success');
+      toast('Armed Silent Phone Pivot (Phone Intel + Ignorant + SpiderFoot)', 'success');
     } else if (mode === 'plate') {
       _selectedEngines = new Set(['hibf']);
       _spotlightFields(['osintPlateField']);
@@ -682,7 +719,7 @@
   }
 
   function selectAllReadyEngines() {
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     const ready = engines.filter(e => !_toolStatus || _engineAvailable(_toolStatus[e]));
     _selectedEngines = new Set(ready.length ? ready : ['maigret']);
     _updateEngineChips();
@@ -809,6 +846,7 @@
       blackbird_nsfw: !!_cliOptions.blackbird_nsfw,
       holehe_all_modules: !!_cliOptions.holehe_all_modules,
       spiderfoot_profile: _cliOptions.spiderfoot_profile || 'passive',
+      ignorant_platforms: Array.from(_ignorantPlatforms),
     };
   }
 
@@ -866,6 +904,7 @@
       if (targetEl && !targetEl.value.trim()) {
         const prefillMap = {
           ignorant: $('osintPhone')?.value,
+          phone_intel: $('osintPhone')?.value,
           holehe: $('osintEmail')?.value,
           ghunt: $('osintEmail')?.value,
           h8mail: $('osintEmail')?.value,
@@ -1040,6 +1079,7 @@
       blackbird: ['Username or Email', 'e.g. jsmith239 or subject@email.com', '🐦 Blackbird checks WhatsMyName sources using either a username or email address.'],
       spiderfoot: ['Email, Phone, Name, or Handle', 'e.g. subject@email.com or +12395550100', '🕷️ SpiderFoot builds a multi-source entity graph linking accounts, emails, phones & names.'],
       ignorant: ['Target Phone Number', 'e.g. +12395550100', '📱 Ignorant checks Instagram, Snapchat & Amazon phone registrations silently — never texts the subject.'],
+      phone_intel: ['Target Phone Number', 'e.g. +12395550100', '📞 Unified Phone Intel Suite checks carrier, VoIP/burner risk, Reddit/GitHub/Hudson Rock/Tellows, area-code region & 5-category dorks.'],
       holehe: ['Target Email Address', 'e.g. subject@email.com', '✉️ Holehe checks where an email is registered (35 fast sites or all 120+ sites) — never emails the subject.'],
       ghunt: ['Target Google / Gmail Address', 'e.g. subject@gmail.com', '🔎 GHunt checks Google Maps reviews, GAIA ID & linked Google services for a Gmail address.'],
       h8mail: ['Target Email Address', 'e.g. subject@email.com', '🕳️ h8mail checks data breach & dump sources for an email address (passwords are never logged).'],
@@ -1152,7 +1192,8 @@
       case 'sherlock': return `sherlock --csv --no-color --timeout ${shTimeout}${shNsfw} ${handle}`;
       case 'blackbird': return `python blackbird.py --json --no-update${bbNsfw} ${email !== '<email>' ? '--email ' + email : '--username ' + handle}`;
       case 'spiderfoot': return `sf.py -s ${sfTarget} -o json -q${sfDeep ? '' : ' -m sfp_accounts,sfp_social_media,sfp_names,sfp_phone,…'}`;
-      case 'ignorant': return `# module  ignorant.core → phone ${phone} (IG / Snapchat / Amazon)`;
+      case 'ignorant': return `# module  ignorant.core → phone ${phone} (${Array.from(_ignorantPlatforms).join(' / ')})`;
+      case 'phone_intel': return `# module  phone_intel → ${phone} (carrier + burner + dorks + Reddit/GitHub/HudsonRock/Tellows + OSM)`;
       case 'holehe': return `# module  holehe.core → ${email} (${hhAll ? 'all 120+ modules' : 'quick 35 sites'}, 3 concurrent)`;
       case 'ghunt': return `ghunt email ${email} --json <out.json>`;
       case 'h8mail': return `h8mail -t ${email} -j <out.json>`;
@@ -1194,7 +1235,7 @@
     const deep = $('osintDeepScan')?.checked || false;
     const topSites = $('osintTopSites')?.value || (deep ? '800' : '80');
     const ctx = { handle, email, phone, plate, img, deep, topSites };
-    const order = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'ghunt', 'h8mail', 'hibf', 'toutatis', 'instaloader', 'exiftool'];
+    const order = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'ghunt', 'h8mail', 'hibf', 'toutatis', 'instaloader', 'exiftool'];
     const cmds = order.filter(e => _selectedEngines.has(e)).map(e => _formatEngineCliLine(e, ctx)).filter(Boolean);
     el.textContent = cmds.length ? cmds.join('\n') : '# Select at least one package';
   }
@@ -1213,13 +1254,17 @@
     if (emailField) emailField.style.display = '';
     if (phoneField) phoneField.style.display = '';
 
-    // Auto-suggest Ignorant when a phone is present (phone-registration engine)
+    // Auto-suggest Ignorant + Phone Intel when a phone is present
     const phone = ($('osintPhone')?.value || '').trim();
     if (phone && phone.replace(/\D/g, '').length >= 10) {
-      if (!_selectedEngines.has('ignorant')) {
-        _selectedEngines.add('ignorant');
-        _updateEngineChips();
+      let phChanged = false;
+      for (const eng of ['ignorant', 'phone_intel']) {
+        if (!_selectedEngines.has(eng)) {
+          _selectedEngines.add(eng);
+          phChanged = true;
+        }
       }
+      if (phChanged) _updateEngineChips();
     }
 
     const email = ($('osintEmail')?.value || '').trim();
@@ -1998,7 +2043,7 @@
     });
 
     // Toggle view elements
-    const subtabs = ['scan', 'engines', 'geo', 'trape'];
+    const subtabs = ['scan', 'phone', 'engines', 'geo', 'trape'];
     subtabs.forEach(st => {
       const view = $('osintSubtabView' + st.charAt(0).toUpperCase() + st.slice(1));
       if (view) {
@@ -2013,11 +2058,435 @@
       _checkToolStatus();
       _renderSingleTestCliOptions();
       _updateSingleTestCliPreview();
+    } else if (subtab === 'phone') {
+      if (_phoneMap) {
+        setTimeout(() => { try { _phoneMap.invalidateSize(); } catch (_) {} }, 120);
+      }
     } else if (subtab === 'geo') {
       _renderGeoPointsList();
     } else if (subtab === 'trape') {
       _loadTrapeSessions();
     }
+  }
+
+  // ── Unified Phone Intelligence Suite (PhoneInfoga + Ignorant + phonsint + SearchPhone + PhoneIntel + SpiderFoot) ──
+  function setPhoneMode(mode) {
+    _phoneMode = mode === 'batch' ? 'batch' : 'single';
+    document.querySelectorAll('[data-phone-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.phoneMode === _phoneMode);
+    });
+    const singleWrap = $('osintPhoneSingleWrap');
+    const batchWrap = $('osintPhoneBatchWrap');
+    if (singleWrap) singleWrap.hidden = _phoneMode !== 'single';
+    if (batchWrap) batchWrap.hidden = _phoneMode !== 'batch';
+  }
+
+  function applyPhonePreset(preset) {
+    document.querySelectorAll('[data-phone-preset]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.phonePreset === preset);
+    });
+    const setChk = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
+    if (preset === 'burner') {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', false);
+      setChk('piChkGithub', false);
+      setChk('piChkHudsonRock', false);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', false);
+      setChk('piChkSerpApi', false);
+      toast('Armed Burner / VoIP Audit preset', 'success');
+    } else if (preset === 'deep') {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', true);
+      setChk('piChkGithub', true);
+      setChk('piChkHudsonRock', true);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', true);
+      setChk('piChkSerpApi', true);
+      toast('Armed Full Max Recon preset (+SpiderFoot)', 'success');
+    } else {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', true);
+      setChk('piChkGithub', true);
+      setChk('piChkHudsonRock', true);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', false);
+      setChk('piChkSerpApi', false);
+      toast('Armed Standard Silent Recon preset', 'success');
+    }
+  }
+
+  function toggleIgnorantPlatform(plat) {
+    if (_ignorantPlatforms.has(plat)) {
+      if (_ignorantPlatforms.size > 1) _ignorantPlatforms.delete(plat);
+    } else {
+      _ignorantPlatforms.add(plat);
+    }
+    document.querySelectorAll('[data-ig-plat]').forEach(btn => {
+      btn.classList.toggle('active', _ignorantPlatforms.has(btn.dataset.igPlat));
+    });
+    _updateCliPreview();
+  }
+
+  async function loadSkipPhoneBatch() {
+    setPhoneMode('batch');
+    toast('Loading active & forfeited bond phones…', 'info');
+    try {
+      const r = await fetch(`${API}/api/osint/phone/skip-batch?limit=20`, {
+        headers: headers(),
+        credentials: 'same-origin',
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        toast(err.detail || `Failed to load skip phones (${r.status})`, 'error');
+        return;
+      }
+      const data = await r.json();
+      const items = data.items || [];
+      if (!items.length) {
+        toast('No active bond phone numbers found in database', 'info');
+        return;
+      }
+      const lines = items.map(it => `${it.phone}, ${it.label || 'Defendant'}${it.status ? ' [' + it.status + ']' : ''}${it.county ? ' · ' + it.county : ''}`);
+      if ($('osintPhoneBatchInput')) $('osintPhoneBatchInput').value = lines.join('\n');
+      toast(`Loaded ${items.length} prioritized skip / bond phone(s)`, 'success');
+    } catch (e) {
+      toast(`Error loading skip phones: ${e.message}`, 'error');
+    }
+  }
+
+  function _parsePhoneBatchItems() {
+    if (_phoneMode === 'single') {
+      const phone = ($('osintPhoneSingleInput')?.value || '').trim();
+      const label = ($('osintPhoneSingleLabel')?.value || '').trim();
+      if (!phone) return [];
+      return [{ phone, label: label || _loadedSubject?.full_name || null, subject_id: _loadedSubject?.subject_id || null }];
+    }
+    const raw = ($('osintPhoneBatchInput')?.value || '').trim();
+    if (!raw) return [];
+    const items = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith('#')) continue;
+      const parts = clean.split(',');
+      const phone = (parts[0] || '').trim();
+      const label = parts.slice(1).join(',').trim() || null;
+      if (phone.replace(/\D/g, '').length >= 7) {
+        items.push({ phone, label });
+      }
+      if (items.length >= 25) break;
+    }
+    return items;
+  }
+
+  async function runPhoneSuite() {
+    const items = _parsePhoneBatchItems();
+    if (!items.length) {
+      toast(_phoneMode === 'single' ? 'Enter a valid phone number first' : 'Enter or load at least one phone number', 'error');
+      return;
+    }
+
+    const btn = $('osintPhoneRunBtn');
+    const outBox = $('osintPhoneResults');
+    const sumBar = $('osintPhoneSummaryBar');
+    const mapCard = $('osintPhoneMapCard');
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = `⟳ Scanning ${items.length} Phone${items.length > 1 ? 's' : ''}…`;
+    }
+    if (outBox) {
+      outBox.innerHTML = `<div class="osint-empty" style="padding:36px 16px">
+        <span class="osint-spinner" aria-hidden="true" style="width:24px;height:24px"></span>
+        <div class="empty-text" style="margin-top:12px">Running silent phone recon on ${items.length} number${items.length > 1 ? 's' : ''} (zero SMS/alerts sent)…</div>
+      </div>`;
+    }
+
+    const payload = {
+      items,
+      run_phone_intel: true,
+      run_ignorant: !!$('piChkIgnorant')?.checked,
+      ignorant_platforms: Array.from(_ignorantPlatforms),
+      run_spiderfoot: !!$('piChkSpiderfoot')?.checked,
+      spiderfoot_deep: _cliOptions.spiderfoot_profile === 'deep',
+      phone_intel_options: {
+        check_carrier_api: !!$('piChkCarrier')?.checked,
+        check_reddit: !!$('piChkReddit')?.checked,
+        check_github: !!$('piChkGithub')?.checked,
+        check_hudsonrock: !!$('piChkHudsonRock')?.checked,
+        check_reputation: !!$('piChkReputation')?.checked,
+        check_serpapi: !!$('piChkSerpApi')?.checked,
+        geocode_region: !!$('piChkGeo')?.checked,
+        generate_dorks: !!$('piChkDorks')?.checked,
+      },
+    };
+
+    try {
+      const r = await fetch(`${API}/api/osint/phone/recon`, {
+        method: 'POST',
+        headers: headers(),
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        if (outBox) outBox.innerHTML = `<div style="color:var(--osint-danger);padding:12px">❌ Phone recon failed: ${_esc(err.detail || r.statusText)}</div>`;
+        return;
+      }
+      const data = await r.json();
+      _phoneLastResults = data;
+      _renderPhoneSuiteResults(data, sumBar, mapCard, outBox);
+      const s = data.summary || {};
+      toast(`Phone Intel complete: ${s.total || 0} checked · ${s.high_burner_risk || 0} VoIP/burner · ${s.silent_social_hits || 0} social hit(s)`, 'success');
+    } catch (e) {
+      if (outBox) outBox.innerHTML = `<div style="color:var(--osint-danger);padding:12px">❌ Network error: ${_esc(e.message)}</div>`;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '📞 Run Phone Intelligence';
+      }
+    }
+  }
+
+  function _renderPhoneMap(results) {
+    const mapCard = $('osintPhoneMapCard');
+    const mapEl = $('osintPhoneMap');
+    if (!mapCard || !mapEl) return;
+
+    const markers = [];
+    for (const row of (results || [])) {
+      for (const gp of (row.geo_points || [])) {
+        if (gp && gp.latitude != null && gp.longitude != null) {
+          markers.push({
+            lat: Number(gp.latitude),
+            lon: Number(gp.longitude),
+            label: row.label || row.phone,
+            phone: row.phone_intel?.metadata?.international || row.phone,
+            carrier: row.phone_intel?.metadata?.carrier || 'Unknown / Ported',
+            risk: row.burner_risk || 'low',
+            place: gp.label || '',
+          });
+        }
+      }
+    }
+
+    if (!markers.length || typeof window.L === 'undefined') {
+      mapCard.style.display = 'none';
+      return;
+    }
+
+    mapCard.style.display = 'block';
+    if (!_phoneMap) {
+      _phoneMap = window.L.map('osintPhoneMap', { zoomControl: true }).setView([markers[0].lat, markers[0].lon], 7);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18,
+        attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(_phoneMap);
+      _phoneMapLayer = window.L.layerGroup().addTo(_phoneMap);
+    } else {
+      _phoneMapLayer.clearLayers();
+    }
+
+    const bounds = [];
+    markers.forEach(m => {
+      if (!Number.isFinite(m.lat) || !Number.isFinite(m.lon)) return;
+      const color = m.risk === 'high' ? '#f87171' : (m.risk === 'medium' ? '#fbbf24' : '#10b981');
+      const marker = window.L.circleMarker([m.lat, m.lon], {
+        radius: 9,
+        color,
+        fillColor: color,
+        fillOpacity: 0.7,
+        weight: 2,
+      });
+      marker.bindPopup(`<strong>${_esc(m.label)}</strong><br/>${_esc(m.phone)}<br/>Carrier: ${_esc(m.carrier)}<br/>Burner Risk: <strong>${_esc(m.risk.toUpperCase())}</strong><br/><small>${_esc(m.place)}</small>`);
+      marker.addTo(_phoneMapLayer);
+      bounds.push([m.lat, m.lon]);
+    });
+
+    setTimeout(() => {
+      try {
+        _phoneMap.invalidateSize();
+        if (bounds.length === 1) _phoneMap.setView(bounds[0], 9);
+        else if (bounds.length > 1) _phoneMap.fitBounds(bounds, { padding: [28, 28], maxZoom: 10 });
+      } catch (_) {}
+    }, 100);
+  }
+
+  function _renderPhoneSuiteResults(data, sumBar, mapCard, outBox) {
+    const results = data?.results || [];
+    const s = data?.summary || {};
+    if (sumBar) {
+      sumBar.style.display = 'block';
+      const kpiEl = $('osintPhoneKpis');
+      if (kpiEl) {
+        kpiEl.innerHTML = `
+          <div class="osint-kpi"><div class="kpi-value">${s.total || results.length}</div><div class="kpi-label">Phones Scanned</div></div>
+          <div class="osint-kpi"><div class="kpi-value" style="color:${(s.high_burner_risk || 0) ? 'var(--osint-danger)' : 'var(--osint-accent)'}">${s.high_burner_risk || 0}</div><div class="kpi-label">VoIP / Burner Risk</div></div>
+          <div class="osint-kpi"><div class="kpi-value" style="color:var(--osint-info)">${s.silent_social_hits || 0}</div><div class="kpi-label">Social Accounts</div></div>
+          <div class="osint-kpi"><div class="kpi-value">${s.geo_points_count || 0}</div><div class="kpi-label">Mapped Regions</div></div>`;
+      }
+    }
+
+    _renderPhoneMap(results);
+    if (!outBox) return;
+
+    const dorkCatLabels = {
+      social: '👤 Social Media',
+      people: '📋 People & Records',
+      reputation: '🛡️ Reputation & Spam',
+      disposable: '🔥 Burner / Temp SMS',
+      web: '🌐 Web & Classifieds',
+    };
+
+    outBox.innerHTML = results.map(row => {
+      const pi = row.phone_intel || {};
+      const meta = pi.metadata || {};
+      const checks = pi.checks || {};
+      const risk = row.burner_risk || 'low';
+      const riskLabel = risk === 'high' ? '🚨 HIGH VOIP / BURNER RISK' : (risk === 'medium' ? '⚠️ MEDIUM RISK' : '✅ LOW BURNER RISK');
+      const displayNum = meta.international || meta.e164 || row.phone;
+      const igAccts = (row.ignorant && row.ignorant.accounts) || [];
+      const reddit = checks.reddit || {};
+      const github = checks.github || {};
+      const hr = checks.hudsonrock || {};
+      const rep = checks.reputation || {};
+      const dorks = pi.dorks || {};
+
+      const kvCards = [
+        ['E.164 / Valid', `${meta.e164 || row.phone} · ${meta.valid ? 'Valid' : 'Check'}`],
+        ['Line Type', (meta.line_type || 'unknown').replace(/_/g, ' ')],
+        ['Carrier', meta.carrier || 'Unknown / Ported'],
+        ['Area-Code Region', meta.location || meta.region_code || '—'],
+        ['Timezone', (meta.timezones || []).join(', ') || '—'],
+        ['Carrier Source', meta.carrier_provider || 'phonenumbers'],
+      ].map(([k, v]) => `<div class="osint-exif-kv"><div class="osint-exif-kv-label">${_esc(k)}</div><div class="osint-exif-kv-val">${_esc(String(v))}</div></div>`).join('');
+
+      const igHtml = row.ignorant
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>📱 Silent Social (Ignorant)</span><span>${igAccts.length} found</span></div>
+            ${igAccts.length
+              ? igAccts.map(a => `<div style="color:var(--osint-accent-bright)">✓ Registered on <strong>${_esc(a.platform)}</strong></div>`).join('')
+              : `<div style="color:var(--osint-muted)">${_esc(row.ignorant.warning || row.ignorant.error || 'No silent registrations detected')}</div>`}
+          </div>`
+        : '';
+
+      const hrHtml = checks.hudsonrock
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🕳️ Hudson Rock Infostealer</span><span>${hr.stealers || 0} hit(s)</span></div>
+            ${hr.stealers
+              ? `<div style="color:#fca5a5;font-weight:600">⚠️ Found in ${hr.stealers} infostealer log(s)</div>`
+              : `<div style="color:var(--osint-muted)">${hr.status === 'no_hits' ? 'No infostealer exposure found' : _esc(hr.status || 'checked')}</div>`}
+          </div>`
+        : '';
+
+      const repHtml = checks.reputation
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🛡️ Tellows / SpamCalls</span><span>${rep.tellows_score != null ? `Score ${rep.tellows_score}/9` : 'Links Ready'}</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+              ${rep.tellows_url ? `<a href="${_esc(rep.tellows_url)}" target="_blank" rel="noopener" class="osint-dork-pill">Tellows ↗</a>` : ''}
+              ${rep.spamcalls_url ? `<a href="${_esc(rep.spamcalls_url)}" target="_blank" rel="noopener" class="osint-dork-pill">SpamCalls ↗</a>` : ''}
+            </div>
+          </div>`
+        : '';
+
+      const mentionsHtml = (checks.reddit || checks.github)
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🔍 Public Mentions</span><span>${(reddit.hits?.length || 0) + (github.hits?.length || 0)} hit(s)</span></div>
+            ${[...(reddit.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">Reddit: ${_esc(h.title)}</a></div>`),
+               ...(github.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">GitHub (${_esc(h.repo)}): ${_esc(h.title)}</a></div>`)].join('')
+              || `<div style="color:var(--osint-muted)">Reddit: ${_esc(reddit.status || 'off')} · GitHub: ${_esc(github.status || 'off')}</div>`}
+          </div>`
+        : '';
+
+      const dorkBlocks = Object.keys(dorks).length
+        ? `<details class="osint-cli-drawer" ${results.length === 1 ? 'open' : ''}>
+            <summary>🔎 1-Click Categorized Search Dorks (${Object.values(dorks).reduce((a, b) => a + b.length, 0)} links)</summary>
+            <div class="osint-dork-grid" style="margin-top:10px">
+              ${Object.entries(dorks).map(([cat, links]) => `
+                <div class="osint-dork-cat">
+                  <div class="osint-dork-cat-title">${dorkCatLabels[cat] || _esc(cat)}</div>
+                  <div class="osint-dork-links">
+                    ${links.map(l => `<a href="${_esc(l.url)}" target="_blank" rel="noopener" class="osint-dork-pill" title="${_esc(l.engine)}">${_esc(l.label)} ↗</a>`).join('')}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </details>`
+        : '';
+
+      const riskReasonsHtml = (pi.risk_reasons || []).length
+        ? `<div style="font-size:0.7rem;color:${risk === 'high' ? '#fca5a5' : 'var(--osint-warning)'}">• ${(pi.risk_reasons || []).map(r => _esc(r)).join(' · ')}</div>`
+        : '';
+
+      return `<div class="osint-phone-result-card risk-${_esc(risk)}">
+        <div class="osint-phone-result-head">
+          <div>
+            <div style="font-size:0.92rem;font-weight:700;color:var(--osint-text)">📞 ${_esc(displayNum)}${row.label ? ` <span style="color:var(--osint-muted);font-weight:500">· ${_esc(row.label)}</span>` : ''}</div>
+            ${riskReasonsHtml}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
+            <button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('phone','${_esc(meta.e164 || row.phone)}')">🔄 Full Skip-Trace</button>
+            <button type="button" class="dossier-act-btn" onclick="SLOSINT.sendPhoneToTrape('${_esc(meta.e164 || row.phone)}','${_esc(row.label || '')}')">📍 Location Lure</button>
+          </div>
+        </div>
+        <div class="osint-exif-summary-grid">${kvCards}</div>
+        <div class="osint-phone-mentions-grid">${igHtml}${hrHtml}${repHtml}${mentionsHtml}</div>
+        ${dorkBlocks}
+      </div>`;
+    }).join('');
+  }
+
+  function sendPhoneToTrape(phone, label) {
+    if ($('trapeSubjectPhone')) $('trapeSubjectPhone').value = phone || '';
+    if ($('trapeSubjectId') && label) $('trapeSubjectId').value = label;
+    switchSubtab('trape');
+    toast(`Loaded ${phone} into Trape Location Lure`, 'success');
+  }
+
+  function exportPhoneResultsJSON() {
+    if (!_phoneLastResults) { toast('Run a phone recon scan first', 'error'); return; }
+    const blob = new Blob([JSON.stringify(_phoneLastResults, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `shamrock_phone_intel_${Date.now()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  function exportPhoneResultsCSV() {
+    if (!_phoneLastResults?.results?.length) { toast('Run a phone recon scan first', 'error'); return; }
+    const escCsv = (v) => {
+      let s = String(v ?? '').replace(/\r?\n/g, ' ');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
+    const header = ['Label', 'Phone_E164', 'Valid', 'Line_Type', 'Carrier', 'Region', 'Burner_Risk', 'Silent_Social_Platforms', 'HudsonRock_Stealers', 'Tellows_Score'];
+    const rows = _phoneLastResults.results.map(r => {
+      const m = r.phone_intel?.metadata || {};
+      const c = r.phone_intel?.checks || {};
+      const socials = ((r.ignorant?.accounts) || []).map(a => a.platform).join('; ');
+      return [
+        r.label || '', m.e164 || r.phone, m.valid ? 'true' : 'false', m.line_type || '',
+        m.carrier || '', m.location || m.region_code || '', r.burner_risk || '',
+        socials, c.hudsonrock?.stealers || 0, c.reputation?.tellows_score ?? '',
+      ].map(escCsv).join(',');
+    });
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `shamrock_phone_intel_${Date.now()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
   function _renderGeoPointsList() {
@@ -2295,7 +2764,7 @@
           subject_id: 'test_' + Date.now(),
           full_name: _loadedSubject?.full_name || target,
           usernames: (!isPhone && !isUrl && !isEmail && !isPlate) ? [target] : null,
-          phone: (isPhone || engine === 'ignorant') ? target : null,
+          phone: (isPhone || engine === 'ignorant' || engine === 'phone_intel') ? target : null,
           email: (isEmail || engine === 'holehe' || engine === 'ghunt' || engine === 'h8mail') ? target : null,
           image_url: (isUrl || engine === 'exiftool') ? target : null,
           license_plate: (isPlate || engine === 'hibf') ? target : null,
