@@ -1,0 +1,139 @@
+{
+  "description": "Synthetic Orange (FL) BestJail getCharges rows. Field names match the 2026-10-08 recon (ArrestingAgency, BondAmount, CaseSequence, CaseStatus, CaseStatusAdd, Charge, CourtCaseNumber, CourtLocation, Note). Values are not from a live roster. Placeholder names and fake 8-digit booking numbers only.",
+  "booking": {
+    "booking_number": "26000011",
+    "detail": {
+      "BOOKING": "26000011",
+      "NAME": "PLACEHOLDER, ALEX Q",
+      "DATEBOOKED": "12/08/2026",
+      "TIMEBOOKED": "9:05am",
+      "BIRTH": "40",
+      "GENDER": "MALE",
+      "RACE": "W"
+    },
+    "charges": [
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "1500.00",
+        "CaseSequence": "1",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "BATTERY",
+        "CourtCaseNumber": "2026MM1001",
+        "CourtLocation": "ORANGE COUNTY COURTHOUSE DIV 1",
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "500.00",
+        "CaseSequence": "2",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "THEFT",
+        "CourtCaseNumber": "2026MM1002",
+        "CourtLocation": "  ORANGE COUNTY COURTHOUSE DIV 9  ",
+        "Note": "synthetic note"
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "250.00",
+        "CaseSequence": "3",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "RESIST",
+        "CourtCaseNumber": "2026MM1001",
+        "CourtLocation": "ORANGE COUNTY COURTHOUSE DIV 1",
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "100.00",
+        "CaseSequence": "4",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "TRESPASS",
+        "CourtCaseNumber": "2026MM1003",
+        "CourtLocation": "",
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "0.00",
+        "CaseSequence": "5",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "HOLD",
+        "CourtCaseNumber": "2026MM1004",
+        "CourtLocation": null,
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "1000.00",
+        "CaseSequence": "6",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "VOP",
+        "CourtCaseNumber": "2026MM1005",
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "0.00",
+        "CaseSequence": "7",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "0",
+        "Charge": "AFFRAY",
+        "CourtCaseNumber": "2026MM1006",
+        "CourtLocation": "0",
+        "Note": "0"
+      }
+    ]
+  },
+  "booking_without_location": {
+    "booking_number": "26000012",
+    "detail": {
+      "BOOKING": "26000012",
+      "NAME": "PLACEHOLDER, BLAIR R",
+      "DATEBOOKED": "12/08/2026",
+      "TIMEBOOKED": "10:15am",
+      "BIRTH": "22",
+      "GENDER": "FEMALE",
+      "RACE": "B"
+    },
+    "charges": [
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "100.00",
+        "CaseSequence": "1",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "BATTERY",
+        "CourtCaseNumber": "2026MM1100",
+        "CourtLocation": "",
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "50.00",
+        "CaseSequence": "2",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "THEFT",
+        "CourtCaseNumber": "2026MM1101",
+        "CourtLocation": null,
+        "Note": ""
+      },
+      {
+        "ArrestingAgency": "OCSO",
+        "BondAmount": "25.00",
+        "CaseSequence": "3",
+        "CaseStatus": "PRESENTENCED",
+        "CaseStatusAdd": "",
+        "Charge": "VOP",
+        "CourtCaseNumber": "2026MM1102",
+        "Note": ""
+      }
+    ]
+  }
+}

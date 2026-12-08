@@ -56,3 +56,7 @@ One earlier run in the same window raised `empty roster for all 26 letters`. A r
 - **Pacing.** `ROSTER_PAUSE_S = 0.5` between the 26 letter calls (about 13 s instead of a 1.2 s burst) and `REQUEST_PAUSE_S = 0.25` before every detail and charges call.
 - **Total bond only when complete (CoS, 2026-10-08).** If any charge's `BondAmount` is blank or unparsed (a blank can be a hold), the booking's `Bond_Amount` is `""`, not the sum of the known charges. All known gives the sum. A published `0.00` plus `1500.00` gives `1500.00`. Per-charge known amounts are kept in `charge_details`. The paced read smoke before this rule (302/302 rows, 189 s) counted 201 positive, 70 published $0 and 31 unknown totals; under this rule, mixed bookings move from positive to unknown.
 
+## Court location stored (2026-12-08)
+
+`getCharges` publishes `CourtLocation` on each charge row. The public Inmates page labels it "Court Location:" from `item.CourtLocation`. `parse_charges` copies that value, whitespace-collapsed only, onto `charge_details.court_location`. Booking `Court_Location` is the distinct non-blank values in source order, joined with ` | `. Blank, null, and a missing key stay `""`. A published `0` stays `0`. A row without `CourtLocation` is not drift; `Charge` and `BondAmount` remain the required keys. `CaseSequence`, `Note`, and `CaseStatusAdd` are still not stored. Health stays **unverified**. The matrix state stays `candidate_productive`. No promotion to `verified_public`.
+

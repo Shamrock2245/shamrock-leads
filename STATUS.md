@@ -16,6 +16,10 @@
 
 ---
 
+## Orange court location (2026-12-08)
+
+BestJail `getCharges` publishes `CourtLocation` on each charge row. The Orange scraper copies that text onto `charge_details.court_location` and sets booking `Court_Location` to the distinct non-blank values in source order. Blank, null, and a missing key stay empty. A published `0` is kept. A row without `CourtLocation` is not drift. `CaseSequence`, `Note`, and `CaseStatusAdd` are not stored. Charges, bond, case number, the source `bookingNumber`, DOB, and status are unchanged. Health stays `unverified` (matrix `candidate_productive`). No status promotion. Tests: `tests/test_fl_orange_court_location.py` (on CI).
+
 ## Wix + PIN Portal Attribution Ingestion (2026-12-07)
 
 `dashboard/services/wix_wizard_adapter.py` (`extract_landing`), `dashboard/routers/webhooks.py` (`/api/webhooks/wix-intake`), and `dashboard/routers/pin_portal.py` (`sl_portal_attribution` → `/api/portal/send-pin` → `_upsert_deferred_client_intake`) capture and persist sanitized non-PII UTM parameters, ad click IDs (`gclid`, `fbclid`, `msclkid`, `wbraid`, `gbraid`), `referrer_host`, `landing_path`, and `landing_county` onto `intake_queue.landing` and `new_intake` dashboard events. Tests: `tests/test_attribution_intake.py` (on CI).

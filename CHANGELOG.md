@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-08 (Orange court location)
+
+### Fixed
+- **Orange stores the published BestJail `CourtLocation`.** `scrapers/counties/orange.py` `parse_charges()` reads `CourtLocation` with the existing whitespace collapse and stores it on each `charge_details` row as `court_location`. Booking `Court_Location` is the distinct non-blank values in source order, joined with ` | `. Blank, null, and a missing key stay `""`. A published `0` stays `0`. `CourtLocation` is not a drift key (`Charge` and `BondAmount` still are). `Charges`, `Bond_Amount`, per-charge `bond_amount`, `Case_Number`, the source `bookingNumber`, DOB, and status are unchanged. `CaseSequence`, `Note`, and `CaseStatusAdd` are not stored. Health stays `unverified` (matrix `candidate_productive`). No promotion to `verified_public`.
+
+### Tests
+- `tests/test_fl_orange_court_location.py` (on the CI list) loads synthetic `tests/fixtures/fl_orange_court_location.json`.
+
 ## [Unreleased] — 2026-12-07 (OSINT ExifTool Image Upload)
 
 ### Added
