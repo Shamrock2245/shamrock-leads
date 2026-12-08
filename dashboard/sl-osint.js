@@ -2454,7 +2454,8 @@
 
   function exportPhoneResultsJSON() {
     if (!_phoneLastResults) { toast('Run a phone recon scan first', 'error'); return; }
-    const blob = new Blob([JSON.stringify(_phoneLastResults, null, 2)], { type: 'application/json' });
+    const jsonText = JSON.stringify(_phoneLastResults, null, 2);
+    const blob = new Blob([(window.slRedactKeys ? window.slRedactKeys(jsonText) : jsonText)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `shamrock_phone_intel_${Date.now()}.json`;
@@ -2481,7 +2482,7 @@
       ].map(escCsv).join(',');
     });
     const csv = [header.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([(window.slRedactKeys ? window.slRedactKeys(csv) : csv)], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `shamrock_phone_intel_${Date.now()}.csv`;
