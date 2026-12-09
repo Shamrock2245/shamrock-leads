@@ -264,8 +264,8 @@ def test_osint_workstation_overhaul_frontend_contracts():
     assert 'id="osintTestCliPreview"' in html
     assert 'class="osint-pkg-filters"' in html
     assert 'role="tablist"' in html
-    assert 'href="/sl-osint.css?v=7"' in html
-    assert 'src="/sl-osint.js?v=14"' in html
+    assert 'href="/sl-osint.css?v=8"' in html
+    assert 'src="/sl-osint.js?v=17"' in html
 
     # No bare "Loading engine diagnostics..." text in OSINT tab
     assert "Loading engine diagnostics..." not in html

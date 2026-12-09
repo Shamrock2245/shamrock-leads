@@ -24,8 +24,28 @@ the Docker network. No host ports are published.
 
 ### Ignorant notes
 
+Ignorant **1.2** (GPL-3) runs as the `ignorant` console script. The worker does not import it.
 Does **not** message the target phone. Results use `source: "ignorant"` and
-`profile_data.phone_registered: true`.
+`profile_data.phone_registered: true`. An explicit platform list that matches none of
+Instagram, Snapchat, or Amazon stops before the process starts.
+
+### Dependency isolation
+
+These tools cannot share one interpreter. Each has its own virtualenv under `/opt/venvs`, and the console script (when there is one) is linked onto `PATH`:
+
+| Tool | Venv | Why it is separate |
+|------|------|--------------------|
+| Maigret 0.6.7 | `/opt/venvs/maigret` | Needs `lxml>=6`. SpiderFoot pins `lxml<5`. |
+| GHunt 2.3.4 | `/opt/venvs/ghunt` | Needs `httpx<0.28`, `pillow<11`, `rich<14`. The app uses `httpx>=0.28.1`. Login runs with this Python. |
+| Tookie + Selenium 4.54.0 | `/opt/venvs/tookie` | Selenium 4.54 needs `certifi>=2026.10.23` and `urllib3>=2.6.3`. |
+| SpiderFoot | `/opt/venvs/spiderfoot` | Pins `lxml<5` and other old libraries. Install stays best-effort. |
+| Blackbird | `/opt/venvs/blackbird` | Pins `pillow==11.3.0`, `rich==14.0.0`, and older `certifi`/`urllib3`. |
+
+`pip check` on the application interpreter must be empty. The image build also runs `pip check` in the Maigret, GHunt, and Tookie venvs.
+
+### Licenses
+
+Holehe (`holehe==1.61`), Ignorant (`ignorant==1.2`), and PhoneInfoga (`2.11.0`) are GPL-3 and run only as separate processes. Their source is not copied into this repo. WhatsMyName data is CC BY-SA 4.0, pinned to commit `abcb19d6809f0e963e353819c571133b45b6a106`. That upstream project was archived on 9 Nov 2026. See `docs/osint/SWEEP_LICENSES.md`.
 
 ### Holehe notes
 

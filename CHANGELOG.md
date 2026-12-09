@@ -11,6 +11,57 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Tests
 - `tests/test_fl_orange_court_location.py` (on the CI list) loads synthetic `tests/fixtures/fl_orange_court_location.json`.
 
+## [Unreleased] — 2026-12-09 (OSINT worker dependency isolation)
+
+### Fixed
+- **OSINT worker dependencies (`osint-worker/Dockerfile`, `osint-worker/requirements.txt`, `osint-worker/runners.py`):** Maigret 0.6.7, GHunt 2.3.4, Selenium 4.54.0 (Tookie), SpiderFoot, and Blackbird each install into their own virtualenv. The application interpreter no longer mixes `lxml` 4.9 with Maigret's `lxml>=6`, GHunt's `httpx<0.28`, or Selenium's `certifi`/`urllib3` pins. `pip check` on the app interpreter, and on the Maigret, GHunt, and Tookie/Selenium venvs, fails the image when it is not clean. `ghunt` and `maigret` stay on `PATH`. GHunt login runs inside the GHunt venv and still writes `creds.m` under the worker home. Tookie, SpiderFoot, and Blackbird launch with their own Pythons.
+
+### Tests
+- `tests/test_osint_worker_deps.py` (registered in CI). The `osint-worker-deps` CI job installs the app requirements and the three isolated tool sets and runs `pip check`.
+
+## [Unreleased] — 2026-12-09 (Ignorant subprocess)
+
+### Changed
+- **Ignorant 1.2 (`osint-worker/runners.py`, `osint-worker/Dockerfile`, `osint-worker/requirements.txt`):** Phone registration checks run as the `ignorant` console script. The worker does not import the library. An explicit platform list that matches none of Instagram, Snapchat, or Amazon stops before the process starts. Snapchat's rate-limit flag stays ignored. The printed number is not stored.
+
+### Fixed
+- **Sightings map (`dashboard/sl-osint.js`, `dashboard/services/osint_sightings.py`, `osint-worker/identity_sweep.py`):** Address-only leads stay off the map. A null latitude is not treated as zero. ExifTool times such as `2026:12:07 14:22:10` are stored and filtered as `2026-12-07`.
+- **Phone recon identity (`dashboard/sl-osint.js`, `dashboard/models/osint.py`, `osint-worker/main.py`):** An indemnitor number loaded from the skip batch keeps `subject_type` and `role` through the recon result. Location Lure does not relabel that person as the defendant.
+
+### Notes
+- **WhatsMyName (`docs/osint/SWEEP_LICENSES.md`):** Upstream was archived on 9 Nov 2026. The pin stays at commit `abcb19d6809f0e963e353819c571133b45b6a106`.
+
+### Tests
+- `tests/test_osint_ignorant_subprocess.py` (registered in CI). Fixture stdout only. No live network.
+
+## [Unreleased] — 2026-12-08 (OSINT username sweep, PhoneInfoga process, sightings map)
+
+### Added
+- **Username and email sweep (`osint-worker/identity_sweep.py`, `osint-worker/runners.py`, `dashboard/sl-osint.js`):** WhatsMyName dataset checks (pinned commit `abcb19d`, CC BY-SA 4.0, Shamrock checker, not copied tool code) run beside Maigret. Holehe 1.61 runs only as the `holehe` console script (GPL-3, not imported). Site rows carry status, confidence, sources, and a false-positive flag when markers or engines disagree. The OSINT account tab filters, sorts, exports CSV, and pivots. Timeouts and a concurrency cap fail closed.
+- **PhoneInfoga 2.11.0 (`osint-worker/phoneinfoga_cli.py`, `osint-worker/phone_intel.py`):** The pinned GPL-3 binary is a separate process. Carrier, line type, number format, and footprint/reputation links merge into the existing Phone Intel card. A conflicting carrier is kept beside the offline parse and does not replace it. No call or SMS.
+- **Sightings map (`dashboard/services/osint_sightings.py`, `GET /api/osint/sightings`):** Photo GPS and coordinate-bearing posts plot on the existing Leaflet map with source, time, and confidence. Date and source filters drop undated points inside a date window. Area-code guesses stay off unless requested. Points are stamped to defendant or indemnitor and are not mixed. The view is admin-only and audited without coordinates. Results are labeled unverified leads, not a consumer report.
+
+### Infra
+- The OSINT worker image needs a rebuild so it downloads PhoneInfoga 2.11.0 and the pinned WhatsMyName file. `docker-compose` and deploy workflows were not changed.
+
+### Tests
+- `tests/test_osint_identity_sweep.py`, `tests/test_osint_phoneinfoga_merge.py`, `tests/test_osint_sightings_map.py` (registered in CI). Fixtures only. No live network.
+
+## [Unreleased] — 2026-12-08 (OSINT suite gap fixes)
+
+### Fixed
+- **Skip-batch phone loader (`dashboard/services/osint_service.py`, `dashboard/sl-osint.js`):** `GET /api/osint/phone/skip-batch` queries forfeited, alert, monitoring, then active bonds in that order, and keeps paging each status until the cap is filled with unique usable numbers or that status is exhausted. Duplicate or unusable numbers no longer hide an older distinct number. Indemnitor phones are their own rows and keep the indemnitor id, not the defendant's. Quick-load search that matches an indemnitor name or phone returns an indemnitor record (own name, phone, and id) and does not copy the defendant's email, handles, or plate onto that hit.
+- **Phone recon errors (`dashboard/routers/osint_api.py`, `dashboard/services/osint_service.py`, `osint-worker/main.py`, `osint-worker/runners.py`):** Worker failures return a fixed message. Exception text and response bodies, which can contain the number under test, are not copied into the API response or the worker error field.
+- **Hudson Rock payload (`osint-worker/phone_intel.py`):** Infostealer hits keep compromise date and operating system only. Computer names, malware paths, and stolen logins/passwords are dropped before the result reaches the dashboard.
+- **Ignorant platform filter (`osint-worker/runners.py`):** An explicit platform list that matches nothing no longer falls through and runs every module.
+- **OSINT result actions (`dashboard/sl-osint.js`):** Pivot, open, copy, Trape, and iMessage buttons no longer build inline `onclick` handlers from names, phones, or URLs.
+- **Duplicate worker route (`osint-worker/main.py`):** Removed the second identical `POST /v2/phone/batch` registration.
+- **DocuSeal void steps (`.agent/workflows/human-in-the-loop-safeguards.md`):** The void checklist no longer tells agents to call the retired SignNow API.
+- **Arrest heatmap (`dashboard/sl-analytics-apex.js`, `dashboard/routers/analytics.py`):** County names are no longer cut to 10 characters, counts above 99 stay in the high color band, and the heatmap day window is bounded to 1–366.
+
+### Tests
+- Extended `tests/test_osint_phone_intel.py` and `tests/test_crm_dashboard_polish.py`.
+
 ## [Unreleased] — 2026-12-08 (Unified Passive Phone Intelligence Suite — PhoneInfoga, Ignorant, phonsint, SearchPhone, PhoneIntel & SpiderFoot)
 
 ### Added

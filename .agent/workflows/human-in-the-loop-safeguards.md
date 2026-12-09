@@ -58,8 +58,8 @@ Generating template packets or voiding live DocuSeal submissions requires strict
 2. If any of these are missing, **block generation immediately** and raise an escalation warning.
 
 ### Gating Voiding
-1. If a bondsman clicks "Void" on an active SignNow envelope, pop up an alert: `"WARNING: Voiding this packet will invalidate all signatures. This cannot be undone."`
-2. Backend must confirm the envelope is not already complete in SignNow before sending the void request to the SignNow API, preventing mismatched signature records.
+1. If a bondsman voids an active DocuSeal submission, confirm: `"WARNING: Voiding this packet will invalidate all signatures. This cannot be undone."`
+2. Before archiving the submission, confirm it is not already completed in DocuSeal, so a finished packet is not voided out from under the signed record.
 
 ---
 

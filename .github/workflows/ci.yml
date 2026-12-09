@@ -295,6 +295,11 @@ jobs:
             tests/test_osint_exif_upload.py \
             tests/test_osint_workstation_overhaul.py \
             tests/test_osint_phone_intel.py \
+            tests/test_osint_identity_sweep.py \
+            tests/test_osint_ignorant_subprocess.py \
+            tests/test_osint_phoneinfoga_merge.py \
+            tests/test_osint_sightings_map.py \
+            tests/test_osint_worker_deps.py \
             tests/test_intake_fanout.py \
             tests/test_collier_glades_bad_bond_count.py \
             tests/test_workflow_endpoints.py \
@@ -307,3 +312,58 @@ jobs:
             tests/test_indemnitor_self_pay.py \
             tests/test_bb_config_key_fail_closed.py \
             --tb=short
+
+  osint-worker-deps:
+    name: OSINT worker pip check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: App interpreter pip check
+        run: |
+          python -m venv /tmp/osint-app
+          /tmp/osint-app/bin/pip install --upgrade pip
+          /tmp/osint-app/bin/pip install -r osint-worker/requirements.txt
+          echo "=== app interpreter ==="
+          /tmp/osint-app/bin/pip check
+          echo "app: pip check OK"
+          /tmp/osint-app/bin/python -c "import fastapi, httpx, phonenumbers, h8mail"
+
+      - name: Maigret venv pip check
+        run: |
+          python -m venv /tmp/osint-maigret
+          /tmp/osint-maigret/bin/pip install --upgrade pip
+          /tmp/osint-maigret/bin/pip install "maigret==0.6.7"
+          echo "=== maigret ==="
+          /tmp/osint-maigret/bin/pip check
+          echo "maigret: pip check OK"
+          /tmp/osint-maigret/bin/python -c "import lxml.etree, maigret; assert lxml.etree.LXML_VERSION >= (6, 0, 0), lxml.etree.LXML_VERSION"
+
+      - name: GHunt venv pip check
+        run: |
+          python -m venv /tmp/osint-ghunt
+          /tmp/osint-ghunt/bin/pip install --upgrade pip
+          /tmp/osint-ghunt/bin/pip install "ghunt==2.3.4"
+          echo "=== ghunt ==="
+          /tmp/osint-ghunt/bin/pip check
+          echo "ghunt: pip check OK"
+          /tmp/osint-ghunt/bin/python -c "import ghunt, httpx; parts=tuple(int(p) for p in httpx.__version__.split('.')[:2]); assert parts < (0, 28), httpx.__version__"
+
+      - name: Tookie and Selenium venv pip check
+        run: |
+          python -m venv /tmp/osint-tookie
+          /tmp/osint-tookie/bin/pip install --upgrade pip
+          # Same stack the image installs into /opt/venvs/tookie.
+          /tmp/osint-tookie/bin/pip install colorama requests argparse "selenium==4.54.0" webdriver-manager flask PySocks
+          echo "=== tookie/selenium ==="
+          /tmp/osint-tookie/bin/pip check
+          echo "tookie: pip check OK"
+          /tmp/osint-tookie/bin/python -c "import selenium; assert selenium.__version__.startswith('4.54.'), selenium.__version__"

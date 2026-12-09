@@ -97,6 +97,8 @@ class PhoneBatchItem(BaseModel):
     phone: str
     label: Optional[str] = None
     subject_id: Optional[str] = None
+    subject_type: Optional[str] = None
+    role: Optional[str] = None
     county: Optional[str] = None
     status: Optional[str] = None
 
@@ -128,7 +130,7 @@ class ScanRequestV2(BaseModel):
     engines: List[str] = Field(
         default_factory=lambda: ["maigret", "tookie", "sherlock"],
         description=(
-            "Engines: maigret, tookie, sherlock, blackbird, spiderfoot, ignorant, holehe, hibf, toutatis, instaloader, exiftool, ghunt, h8mail"
+            "Engines: maigret, whatsmyname, tookie, sherlock, blackbird, spiderfoot, ignorant, holehe, hibf, toutatis, instaloader, exiftool, phone_intel, ghunt, h8mail"
         ),
     )
     second_opinion: bool = False
@@ -228,10 +230,15 @@ async def phone_batch_recon(
     async def _process_one(item: PhoneBatchItem) -> Dict[str, Any]:
         async with sem:
             phone_str = (item.phone or "").strip()
+            role = str(item.subject_type or item.role or "").strip().lower()
+            if role not in {"defendant", "indemnitor"}:
+                role = None
             entry: Dict[str, Any] = {
                 "phone": phone_str,
                 "label": item.label,
                 "subject_id": item.subject_id,
+                "subject_type": role,
+                "role": role,
                 "county": item.county,
                 "bond_status": item.status,
                 "phone_intel": None,
@@ -254,7 +261,7 @@ async def phone_batch_recon(
             gathered = await asyncio.gather(*tasks.values(), return_exceptions=True) if keys else []
             for k, res in zip(keys, gathered):
                 if isinstance(res, Exception):
-                    entry[k] = {"ok": False, "error": str(res)[:200]}
+                    entry[k] = {"ok": False, "error": type(res).__name__}
                     continue
                 if k == "phone_intel":
                     entry["phone_intel"] = res.get("phone_intel")
@@ -321,6 +328,7 @@ async def scan_v2(
 
     valid_engines = {
         "maigret",
+        "whatsmyname",
         "tookie",
         "sherlock",
         "blackbird",
@@ -366,92 +374,6 @@ async def scan_v2(
         cli_options=(body.cli_options.model_dump(exclude_none=True) if body.cli_options else None),
     )
     return result
-
-
-@app.post("/v2/phone/batch")
-async def phone_batch_recon(
-    body: PhoneBatchRequest,
-    x_worker_key: Optional[str] = Header(None, alias="X-Worker-Key"),
-):
-    """
-    Passive multi-source phone intelligence for 1 to 25 phone numbers.
-    Combines PhoneInfoga/PhoneIntel/SearchPhone/phonsint passive checks,
-    optional Ignorant silent social checks, and optional SpiderFoot correlation.
-    """
-    _check_key(x_worker_key)
-
-    sem = asyncio.Semaphore(3)
-
-    async def _process_one(item: PhoneBatchItem) -> Dict[str, Any]:
-        async with sem:
-            phone_str = (item.phone or "").strip()
-            entry: Dict[str, Any] = {
-                "phone": phone_str,
-                "label": item.label,
-                "subject_id": item.subject_id,
-                "county": item.county,
-                "bond_status": item.status,
-                "phone_intel": None,
-                "ignorant": None,
-                "spiderfoot": None,
-                "accounts": [],
-                "entities": [],
-                "geo_points": [],
-                "burner_risk": "unknown",
-            }
-            tasks = {}
-            if body.run_phone_intel:
-                tasks["phone_intel"] = run_phone_intel(phone_str, options=body.phone_intel_options)
-            if body.run_ignorant:
-                tasks["ignorant"] = run_ignorant(phone_str, platforms=body.ignorant_platforms)
-            if body.run_spiderfoot:
-                tasks["spiderfoot"] = run_spiderfoot(phone=phone_str, deep=body.spiderfoot_deep)
-
-            keys = list(tasks.keys())
-            gathered = await asyncio.gather(*tasks.values(), return_exceptions=True) if keys else []
-            for k, res in zip(keys, gathered):
-                if isinstance(res, Exception):
-                    entry[k] = {"ok": False, "error": str(res)[:200]}
-                    continue
-                if k == "phone_intel":
-                    entry["phone_intel"] = res.get("phone_intel")
-                    entry["phone_intel_ok"] = bool(res.get("ok"))
-                    entry["phone_intel_error"] = res.get("error")
-                    if res.get("phone_intel"):
-                        entry["burner_risk"] = res["phone_intel"].get("burner_risk", "unknown")
-                elif k == "ignorant":
-                    entry["ignorant"] = {
-                        "ok": bool(res.get("ok")),
-                        "accounts": res.get("accounts") or [],
-                        "warning": res.get("warning"),
-                        "error": res.get("error"),
-                    }
-                elif k == "spiderfoot":
-                    entry["spiderfoot"] = {
-                        "ok": bool(res.get("ok")),
-                        "accounts": res.get("accounts") or [],
-                        "entities": res.get("entities") or [],
-                        "error": res.get("error"),
-                    }
-                entry["accounts"].extend(res.get("accounts") or [])
-                entry["entities"].extend(res.get("entities") or [])
-                entry["geo_points"].extend(res.get("geo_points") or [])
-            return entry
-
-    results = await asyncio.gather(*[_process_one(it) for it in body.items])
-    high_risk = sum(1 for r in results if r.get("burner_risk") == "high")
-    social_hits = sum(len((r.get("ignorant") or {}).get("accounts") or []) for r in results)
-    return {
-        "ok": True,
-        "count": len(results),
-        "summary": {
-            "total": len(results),
-            "high_burner_risk": high_risk,
-            "silent_social_hits": social_hits,
-            "geo_points_count": sum(len(r.get("geo_points") or []) for r in results),
-        },
-        "results": results,
-    }
 
 
 if __name__ == "__main__":

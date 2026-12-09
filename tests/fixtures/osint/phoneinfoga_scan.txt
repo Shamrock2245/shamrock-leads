@@ -1,0 +1,18 @@
+Running scan for phone number +12015550123...
+
+Results for googlesearch
+Social media:
+	URL: https://www.google.com/search?q=site%3Afacebook.com
+Reputation:
+	URL: https://www.google.com/search?q=tellows
+
+Results for local
+Raw local: 2015550123
+Local: (201) 555-0123
+E164: +12015550123
+International: 12015550123
+Country: US
+Carrier: Verizon
+Line type: mobile
+
+2 scanner(s) succeeded
