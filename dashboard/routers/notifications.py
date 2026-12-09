@@ -167,3 +167,43 @@ async def dismiss_notification(notification_id):
         {"$set": {"dismissed": True, "dismissed_at": datetime.now(timezone.utc).isoformat()}}
     )
     return {"success": result.modified_count > 0}
+
+
+@notifications_bp.get("/notifications/staff-alert-phones")
+async def get_staff_alert_phones():
+    """List current staff lead-alert phone numbers (9365, 7008, 0178 by default)."""
+    from dashboard.services.staff_lead_alerts import get_staff_lead_alert_phones
+
+    phones = await get_staff_lead_alert_phones()
+    return {"success": True, "phones": phones}
+
+
+@notifications_bp.post("/notifications/staff-alert-phones")
+async def update_staff_alert_phones(request: Request):
+    """Update staff lead-alert phone numbers. God-Admin only."""
+    from dashboard.auth.pin_middleware import session_is_god_admin
+    from dashboard.services.staff_lead_alerts import set_staff_lead_alert_phones
+
+    if not session_is_god_admin(request):
+        return JSONResponse({"error": "God-Admin access required"}, status_code=403)
+    data = await request.json() or {}
+    phones = data.get("phones")
+    if not isinstance(phones, list):
+        return JSONResponse({"error": "phones must be a list"}, status_code=400)
+    return await set_staff_lead_alert_phones(phones)
+
+
+@notifications_bp.post("/notifications/staff-alert-test")
+async def test_staff_alert(request: Request):
+    """Send a test staff lead alert to configured phones. God-Admin only."""
+    from dashboard.auth.pin_middleware import session_is_god_admin
+    from dashboard.services.staff_lead_alerts import send_staff_lead_alert
+
+    if not session_is_god_admin(request):
+        return JSONResponse({"error": "God-Admin access required"}, status_code=403)
+    msg = (
+        "☘️ Shamrock Lead Alerts Test\n"
+        "BlueBubbles/SMS staff notifications are active for all referral sources.\n"
+        "CRM: https://leads.shamrockbailbonds.biz/#intake"
+    )
+    return await send_staff_lead_alert(msg)

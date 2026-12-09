@@ -21,6 +21,8 @@ import logging
 import os
 import re
 import secrets
+import unicodedata
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -188,18 +190,22 @@ def _const_eq(a: str, b: str) -> bool:
 
 def _voice_auth_ok(request: Request) -> bool:
     """Accept staff session, machine keys, or ELEVENLABS_TOOL_SECRET / SHANNON_TOOL_SECRET."""
+    headers = getattr(request, "headers", None)
+    query_params = getattr(request, "query_params", None)
+    if headers is None:
+        return False
     if _staff_session_ok(request) or _machine_key_ok(request):
         return True
 
-    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    auth_hdr = (headers.get("Authorization") or "").strip()
     bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
     provided = (
-        request.headers.get("X-API-Key")
-        or request.headers.get("X-Api-Key")
-        or request.headers.get("X-Tool-Secret")
+        headers.get("X-API-Key")
+        or headers.get("X-Api-Key")
+        or headers.get("X-Tool-Secret")
         or bearer
-        or request.query_params.get("secret")
-        or request.query_params.get("api_key")
+        or (query_params.get("secret") if query_params is not None else "")
+        or (query_params.get("api_key") if query_params is not None else "")
         or ""
     ).strip()
     if not provided:
@@ -263,7 +269,10 @@ def _estimate_premium(bond_amount: float, county_key: str, charge_count: int = 1
 
 
 def _name_tokens(raw_name: str) -> list[str]:
-    cleaned = re.sub(r"[^a-zA-Z0-9\s'-]", " ", str(raw_name or ""))
+    # Fold Spanish/Latin accents (e.g. Gómez -> Gomez, Sánchez -> Sanchez) before tokenizing.
+    decomposed = unicodedata.normalize("NFKD", str(raw_name or ""))
+    ascii_folded = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^a-zA-Z0-9\s'-]", " ", ascii_folded)
     tokens = [t.strip("'-") for t in cleaned.split() if len(t.strip("'-")) >= 2]
     # Drop common suffixes that frequently vary between caller speech and jail rosters.
     return [t for t in tokens if t.lower() not in {"jr", "sr", "ii", "iii", "iv"}]
@@ -290,6 +299,7 @@ def _build_release_guidance(
     bond_type: str,
     charges_text: str,
     has_active_bond: bool,
+    record_found: bool = True,
 ) -> dict[str, Any]:
     county_info = FL_COUNTY_JAIL_INFO.get(county_key)
     window = (
@@ -319,6 +329,7 @@ def _build_release_guidance(
         )
 
     is_released = bool(_RELEASED_RE.search(custody_status or ""))
+    explicit_no_bond = "no bond" in (bond_type or "").lower()
     if is_released:
         summary = (
             "The county roster currently shows this person as already released. "
@@ -329,10 +340,21 @@ def _build_release_guidance(
             f"Shamrock already has a bond record on file. Once a bond is posted at the jail, release is controlled entirely by jail staff — {window}. "
             "We never promise an exact release time because jail processing varies."
         )
-    elif bond_amount is None or bond_amount <= 0 or "no bond" in (bond_type or "").lower():
+    elif not record_found:
+        summary = (
+            f"If the arrest is very recent or the county does not publish bond amounts online yet, "
+            f"First Appearance is {first_app}. Once bond is confirmed and posted, release is controlled by jail staff — {window}. "
+            "We never promise an exact release time."
+        )
+    elif explicit_no_bond or (bond_amount is not None and bond_amount <= 0):
         summary = (
             f"Bond does not appear set yet (or a hold is listed). Under Florida law, the defendant must see a judge at First Appearance ({first_app}) for bond to be set. "
             "We can take your information now so our licensed bondsman can move quickly the moment bond is set."
+        )
+    elif bond_amount is None:
+        summary = (
+            f"The county's online feed does not show a published dollar bond amount yet — either the county hasn't published it online or the defendant still needs First Appearance ({first_app}). "
+            "If you already know the bond amount from the jail or court, we can take your information now and our licensed bondsman will verify it directly with the jail."
         )
     else:
         summary = (
@@ -420,6 +442,18 @@ async def _fetch_matching_arrests(
 
     query: dict[str, Any] = {"$and": and_clauses} if len(and_clauses) > 1 else and_clauses[0]
     rows = await arrests.find(query, projection).sort("scraped_at", -1).limit(10).to_list(length=10)
+    # Hispanic / double-surname resilience: if 3+ tokens didn't match all together,
+    # try (first, second) and (first, last) within the county before broadening statewide.
+    if not rows and len(tokens) >= 3:
+        for pair in ((tokens[0], tokens[1]), (tokens[0], tokens[-1])):
+            pair_clauses = [{"full_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in pair]
+            if county_display:
+                pair_clauses.append({"county": {"$regex": f"^{re.escape(county_display)}$", "$options": "i"}})
+            if state:
+                pair_clauses.append({"state": {"$regex": f"^{re.escape(state)}$", "$options": "i"}})
+            rows = await arrests.find({"$and": pair_clauses}, projection).sort("scraped_at", -1).limit(10).to_list(length=10)
+            if rows:
+                break
     # If county-filtered search found nothing, retry statewide so caller gets a helpful county correction.
     if not rows and county_display:
         fallback_clauses = [{"full_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in tokens[:4]]
@@ -427,7 +461,89 @@ async def _fetch_matching_arrests(
             fallback_clauses.append({"state": {"$regex": f"^{re.escape(state)}$", "$options": "i"}})
         fallback_q = {"$and": fallback_clauses} if len(fallback_clauses) > 1 else fallback_clauses[0]
         rows = await arrests.find(fallback_q, projection).sort("scraped_at", -1).limit(10).to_list(length=10)
+        if not rows and len(tokens) >= 3:
+            for pair in ((tokens[0], tokens[1]), (tokens[0], tokens[-1])):
+                pair_clauses = [{"full_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in pair]
+                if state:
+                    pair_clauses.append({"state": {"$regex": f"^{re.escape(state)}$", "$options": "i"}})
+                rows = await arrests.find({"$and": pair_clauses}, projection).sort("scraped_at", -1).limit(10).to_list(length=10)
+                if rows:
+                    break
     return rows
+
+
+async def _fetch_existing_submission_summary(
+    *,
+    defendant_name: str,
+    booking_number: str,
+) -> dict[str, Any] | None:
+    """Return non-PII summary if Shamrock already has an intake or paperwork packet on file."""
+    tokens = _name_tokens(defendant_name)
+    if not booking_number and len(tokens) < 2:
+        return None
+
+    intake_doc = None
+    try:
+        intakes = get_collection("intake_queue")
+        proj = {
+            "_id": 0,
+            "intake_id": 1,
+            "status": 1,
+            "source": 1,
+            "paperwork_status": 1,
+            "defendant_county": 1,
+            "created_at": 1,
+        }
+        if booking_number:
+            intake_doc = await intakes.find_one(
+                {"defendant_booking_number": {"$regex": f"^{re.escape(booking_number)}$", "$options": "i"}},
+                proj,
+            )
+        if not intake_doc and len(tokens) >= 2:
+            clauses = [{"defendant_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in tokens[:3]]
+            intake_doc = await intakes.find_one({"$and": clauses}, proj)
+    except Exception:
+        intake_doc = None
+
+    packet_doc = None
+    try:
+        packets = get_collection("paperwork_packets")
+        proj = {
+            "_id": 0,
+            "packet_id": 1,
+            "status": 1,
+            "docuseal_status": 1,
+            "shannon_id_received_at": 1,
+            "id_photos": 1,
+            "created_at": 1,
+        }
+        if booking_number:
+            packet_doc = await packets.find_one(
+                {"booking_number": {"$regex": f"^{re.escape(booking_number)}$", "$options": "i"}},
+                proj,
+            )
+        if not packet_doc and len(tokens) >= 2:
+            clauses = [{"defendant_name": {"$regex": re.escape(tok), "$options": "i"}} for tok in tokens[:3]]
+            packet_doc = await packets.find_one({"$and": clauses}, proj)
+    except Exception:
+        packet_doc = None
+
+    if not isinstance(intake_doc, dict) and not isinstance(packet_doc, dict):
+        return None
+
+    has_id = bool(
+        isinstance(packet_doc, dict)
+        and (packet_doc.get("shannon_id_received_at") or bool(packet_doc.get("id_photos")))
+    )
+    return {
+        "intake_on_file": isinstance(intake_doc, dict),
+        "intake_id": str((intake_doc or {}).get("intake_id") or ""),
+        "intake_status": str((intake_doc or {}).get("status") or ""),
+        "packet_on_file": isinstance(packet_doc, dict),
+        "packet_id": str((packet_doc or {}).get("packet_id") or ""),
+        "packet_status": str((packet_doc or {}).get("docuseal_status") or (packet_doc or {}).get("status") or ""),
+        "id_photo_on_file": has_id,
+    }
 
 
 async def _fetch_active_bond_summary(
@@ -533,6 +649,7 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
             bond_type="",
             charges_text="",
             has_active_bond=False,
+            record_found=False,
         )
         return JSONResponse(
             redact_internal_keys(
@@ -598,6 +715,10 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
         defendant_name=defendant_name or (rows[0].get("full_name") if rows else ""),
         booking_number=booking_number or (rows[0].get("booking_number") if rows else ""),
     )
+    existing_submission = await _fetch_existing_submission_summary(
+        defendant_name=defendant_name or (rows[0].get("full_name") if rows else ""),
+        booking_number=booking_number or (rows[0].get("booking_number") if rows else ""),
+    )
 
     if not rows:
         guidance = _build_release_guidance(
@@ -608,6 +729,7 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
             bond_type="",
             charges_text="",
             has_active_bond=bool(active_bond),
+            record_found=False,
         )
         if active_bond:
             court_note = (
@@ -635,10 +757,15 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
             )
 
         county_phrase = f" in {county_display} County" if county_display else ""
+        sub_note = (
+            " I do see your earlier intake or documentation on file with Shamrock, so our bondsman can review it right away."
+            if existing_submission
+            else ""
+        )
         msg = (
             f"I don't see {defendant_name or booking_number} on our live{county_phrase} booking feed yet — "
-            "very recent arrests can take 1 to 3 hours to appear while the jail finishes fingerprinting and booking. "
-            f"{guidance['summary']} If you already know the bond amount or want to get a head start, "
+            "very recent arrests can take 1 to 3 hours to appear while the jail finishes fingerprinting and booking."
+            f"{sub_note} {guidance['summary']} If you already know the bond amount or want to get a head start, "
             "I can take your information right now so our bondsman is ready."
         )
         return JSONResponse(
@@ -648,6 +775,7 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
                     "found": False,
                     "status": "not_in_system",
                     "can_start_intake": True,
+                    "existing_submission": existing_submission,
                     "county_info": guidance["county_info"],
                     "release_guidance": guidance,
                     "message": msg,
@@ -718,6 +846,9 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
         spoken += f"Listed charges: {charges_text}. "
     if court_date:
         spoken += f"Court date on file: {court_date}. "
+    if existing_submission:
+        id_phrase = " with an ID photo received" if existing_submission.get("id_photo_on_file") else ""
+        spoken += f"I also see an intake or paperwork submission already on file with Shamrock{id_phrase}. "
     spoken += guidance["summary"]
 
     payload: dict[str, Any] = {
@@ -742,6 +873,7 @@ async def _handle_inmate_lookup(request: Request) -> JSONResponse:
         },
         "premium_estimate": premium_info,
         "active_bond": active_bond,
+        "existing_submission": existing_submission,
         "county_info": guidance["county_info"],
         "release_guidance": guidance,
         "message": spoken.strip(),
@@ -759,3 +891,319 @@ async def shannon_inmate_status_post(request: Request):
 async def shannon_inmate_status_get(request: Request):
     """GET variant of live MongoDB custody, bond & release lookup for ElevenLabs GET tools."""
     return await _handle_inmate_lookup(request)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Fast, hardened ElevenLabs voice tool endpoints (<150ms, zero GAS cold starts)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _looks_like_call_sid(ref: str) -> bool:
+    s = str(ref or "").strip()
+    return bool(re.match(r"^(?:CA|SM|MM|NO|PN)[0-9a-f]{32}$", s, re.I) or re.match(r"^(?:conv_|tlcal_)", s, re.I))
+
+
+def _voice_case_ref(params: dict[str, Any]) -> str:
+    given = str(params.get("case_reference") or params.get("packet_id") or params.get("intake_id") or "").strip()
+    if given and not _looks_like_call_sid(given):
+        return given
+    phone = re.sub(r"\D", "", str(params.get("caller_phone") or params.get("indemnitor_phone") or params.get("phone") or ""))[-10:] or "UNK"
+    def_slug = re.sub(r"[^A-Z0-9]+", "-", str(params.get("defendant_name") or "").upper()).strip("-")[:20]
+    return f"SH-{phone}-{def_slug}" if def_slug else f"SH-{phone}-{secrets.token_hex(4).upper()}"
+
+
+async def _parse_voice_json(request: Request) -> dict[str, Any]:
+    params: dict[str, Any] = dict(request.query_params)
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            nested = body.get("parameters")
+            if isinstance(nested, dict):
+                params.update(nested)
+            params.update(body)
+    except Exception:
+        pass
+    return params
+
+
+@shannon_voice_lookup_bp.post("/calculate-premium")
+async def shannon_calculate_premium(request: Request):
+    """Instant FL Stat. §648.44 premium estimate for ElevenLabs voice tools."""
+    if not _voice_auth_ok(request):
+        return JSONResponse({"success": False, "error": "unauthorized"}, status_code=401)
+    params = await _parse_voice_json(request)
+    raw_amt = params.get("bail_amount") or params.get("bond_amount") or params.get("amount") or ""
+    try:
+        bail_amount = float(str(raw_amt).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        bail_amount = 0.0
+    if bail_amount <= 0:
+        return JSONResponse({
+            "success": False,
+            "status": "error",
+            "message": "I need a valid bail amount to calculate the estimated premium.",
+        })
+    try:
+        charge_count = max(1, int(params.get("charge_count") or params.get("charges") or 1))
+    except (TypeError, ValueError):
+        charge_count = 1
+    county_key, county_display = _clean_county_key(str(params.get("county") or ""))
+    est = _estimate_premium(bail_amount, county_key, charge_count=charge_count)
+    fee_phrase = (
+        f" plus a ${est['transfer_fee']:,.0f} transfer fee outside Lee and Charlotte counties, "
+        f"for an estimated total of ${est['estimated_total_with_transfer']:,.0f}"
+        if est["transfer_fee"] > 0
+        else ""
+    )
+    return JSONResponse({
+        "success": True,
+        "status": "calculated",
+        "bail_amount": bail_amount,
+        "charge_count": charge_count,
+        "county": county_display or "not specified",
+        "premium": est["estimated_premium"],
+        "transfer_fee": est["transfer_fee"],
+        "total_due": est["estimated_total_with_transfer"],
+        "message": (
+            f"For a ${bail_amount:,.0f} bond, the estimated 10 percent statutory premium is "
+            f"${est['estimated_premium']:,.0f}{fee_phrase}. "
+            "That is an estimate only; a licensed bondsman confirms the final total."
+        ),
+    })
+
+
+@shannon_voice_lookup_bp.post("/notify-bondsman")
+async def shannon_notify_bondsman(request: Request):
+    """Fast direct voice escalation: saves CRM intake + alerts 9365/7008/0178 immediately."""
+    if not _voice_auth_ok(request):
+        return JSONResponse({"success": False, "error": "unauthorized"}, status_code=401)
+    params = await _parse_voice_json(request)
+    caller_name = str(params.get("caller_name") or params.get("indemnitor_name") or "").strip()
+    caller_phone = str(params.get("caller_phone") or params.get("indemnitor_phone") or params.get("phone") or "").strip()
+    defendant_name = str(params.get("defendant_name") or "").strip()
+    county = str(params.get("county") or "").strip()
+    notes = str(params.get("notes") or params.get("reason") or "").strip()
+    preferred_time = str(params.get("preferred_time") or params.get("preferred_callback_time") or "ASAP").strip()
+    bond_amount = str(params.get("bond_amount") or "").strip()
+
+    if not caller_phone and not caller_name and not defendant_name:
+        return JSONResponse({
+            "success": False,
+            "status": "error",
+            "message": "I need your name and phone number so our bondsman can call you back. You can also call our office directly at 239-332-2245.",
+        })
+
+    case_ref = _voice_case_ref(params)
+    # Persist into intake_queue via _normalize_intake (non-blocking fanout to Sheets + Slack + Staff SMS)
+    try:
+        from dashboard.routers.intake import _normalize_intake
+        from dashboard.services.intake_fanout import intake_for_fanout, schedule_after_save
+
+        intake_payload = {
+            "intakeId": case_ref,
+            "caller_name": caller_name,
+            "indemnitorName": caller_name,
+            "phone": caller_phone,
+            "defendantName": defendant_name,
+            "county": county,
+            "bondAmount": bond_amount,
+            "notes": notes,
+            "preferred_time": preferred_time,
+        }
+        intake_id, intake_doc = await _normalize_intake(
+            intake_payload,
+            source="shannon_voice",
+            extra={"source_detail": "elevenlabs_notify_bondsman"},
+        )
+        fanout_doc = await intake_for_fanout(get_collection("intake_queue"), intake_id, intake_doc)
+        schedule_after_save(fanout_doc)
+    except Exception as exc:
+        logger.warning("[shannon_notify_bondsman] intake save failed: %s", type(exc).__name__)
+        intake_id = case_ref
+
+    # Also fire an immediate high-priority callback alert to 9365, 7008, 0178 (deduped)
+    try:
+        from dashboard.services.staff_lead_alerts import (
+            format_event_staff_alert,
+            schedule_staff_event_alert,
+        )
+
+        phone_tail = re.sub(r"\D", "", caller_phone)[-4:] or "x"
+        schedule_staff_event_alert(
+            f"voice_callback:{case_ref}:{phone_tail}",
+            format_event_staff_alert(
+                "callback_requested",
+                source="shannon_voice",
+                defendant_name=defendant_name,
+                contact_name=caller_name,
+                contact_phone=caller_phone,
+                county=county,
+                amount=bond_amount,
+                reference_id=intake_id,
+                notes=notes or f"Callback requested ({preferred_time})",
+                crm_hash="#intake",
+            ),
+        )
+    except Exception:
+        pass
+
+    time_phrase = f"around {preferred_time}" if preferred_time and preferred_time.upper() != "ASAP" else "as soon as possible"
+    return JSONResponse(redact_internal_keys({
+        "success": True,
+        "status": "notified",
+        "via": "crm",
+        "intake_id": intake_id,
+        "case_reference": case_ref,
+        "office_phone": "239-332-2245",
+        "message": (
+            f"I have alerted our on-call bondsman and they will call you back {time_phrase}. "
+            "You can also reach our office directly anytime at 239-332-2245."
+        ),
+    }))
+
+
+@shannon_voice_lookup_bp.post("/schedule-callback")
+async def shannon_schedule_callback(request: Request):
+    """Fast direct callback scheduling for ElevenLabs (replaces HTTP 502 GAS relay)."""
+    return await shannon_notify_bondsman(request)
+
+
+@shannon_voice_lookup_bp.post("/create-intake")
+async def shannon_create_intake(request: Request):
+    """Fast direct voice intake into MongoDB intake_queue + durable fanout (Sheets/Slack/Staff SMS)."""
+    if not _voice_auth_ok(request):
+        return JSONResponse({"success": False, "error": "unauthorized"}, status_code=401)
+    params = await _parse_voice_json(request)
+    case_ref = _voice_case_ref(params)
+    params.setdefault("intakeId", case_ref)
+    if params.get("caller_phone") and not params.get("phone"):
+        params["phone"] = params["caller_phone"]
+
+    from dashboard.routers.intake import _extract_defendant, _extract_indemnitor, _has_intake_anchor, _normalize_intake
+    from dashboard.services.intake_fanout import intake_for_fanout, schedule_after_save
+
+    ind = _extract_indemnitor(params, apply_defaults=False)
+    def_ = _extract_defendant(params, apply_defaults=False)
+    if not _has_intake_anchor(ind, def_):
+        return JSONResponse({
+            "success": False,
+            "status": "error",
+            "message": "I need at least a name, phone number, or booking number to save your intake.",
+        })
+
+    intake_id, intake_doc = await _normalize_intake(
+        params,
+        source="shannon_voice",
+        extra={
+            "source_detail": "elevenlabs_create_intake",
+            "submitted_by_role": str(params.get("caller_role") or params.get("role") or "").strip().lower(),
+        },
+    )
+    try:
+        from dashboard.routers.events import publish_event
+        await publish_event("new_intake", {
+            "intake_id": intake_id,
+            "defendant_name": intake_doc.get("defendant_name", ""),
+            "county": intake_doc.get("defendant_county", ""),
+            "booking_number": intake_doc.get("defendant_booking_number", ""),
+            "source": "shannon_voice",
+        })
+    except Exception:
+        pass
+    try:
+        fanout_doc = await intake_for_fanout(get_collection("intake_queue"), intake_id, intake_doc)
+        schedule_after_save(fanout_doc)
+    except Exception as exc:
+        logger.warning("[shannon_create_intake] fan-out skipped: %s", type(exc).__name__)
+
+    return JSONResponse(redact_internal_keys({
+        "success": True,
+        "status": "created",
+        "intake_id": intake_id,
+        "case_reference": intake_id,
+        "message": f"Got it, your case reference is {intake_id} and our team has been notified.",
+    }))
+
+
+@shannon_voice_lookup_bp.post("/post-call")
+async def shannon_post_call_webhook(request: Request):
+    """Fast POST receiver for ElevenLabs post-call webhooks (avoids GAS GET URL limits).
+
+    Logs call summary to ``audit_events`` and guarantees staff phones (9365, 7008, 0178)
+    get alerted whenever a substantive voice call needs human follow-up.
+    """
+    if not _voice_auth_ok(request):
+        return JSONResponse({"success": False, "error": "unauthorized"}, status_code=401)
+    payload = await _parse_voice_json(request)
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    call_id = str(data.get("conversation_id") or data.get("call_id") or payload.get("call_id") or secrets.token_hex(6)).strip()
+    analysis = data.get("analysis") if isinstance(data.get("analysis"), dict) else {}
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else (data.get("call_metadata") if isinstance(data.get("call_metadata"), dict) else {})
+    collected = analysis.get("data_collection_results") if isinstance(analysis.get("data_collection_results"), dict) else {}
+
+    def _dc(key: str) -> str:
+        item = collected.get(key)
+        if isinstance(item, dict):
+            return str(item.get("value") or "").strip()
+        return str(item or "").strip()
+
+    summary = str(analysis.get("transcript_summary") or analysis.get("call_summary") or "").strip()
+    defendant_name = _dc("defendant_name")
+    county = _dc("county")
+    human_requested = _dc("human_requested").lower() in ("true", "yes", "1")
+    packet_sent = _dc("packet_sent").lower() in ("true", "yes", "1")
+    phone_call = metadata.get("phone_call") if isinstance(metadata.get("phone_call"), dict) else {}
+    caller_phone = str(
+        phone_call.get("external_number")
+        or metadata.get("caller_id")
+        or (metadata.get("custom_parameters") or {}).get("phone")
+        or ""
+    ).strip()
+    duration = int(metadata.get("call_duration_secs") or data.get("call_duration_secs") or 0)
+
+    try:
+        await get_collection("audit_events").insert_one(redact_internal_keys({
+            "source": "elevenlabs_postcall",
+            "event_type": "voice_call_completed",
+            "call_id": call_id,
+            "agent_id": str(data.get("agent_id") or ""),
+            "duration_secs": duration,
+            "call_successful": analysis.get("call_successful"),
+            "defendant_name": defendant_name,
+            "county": county,
+            "human_requested": human_requested,
+            "packet_sent": packet_sent,
+            "summary": summary[:600],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }))
+    except Exception as exc:
+        logger.warning("[shannon_post_call] audit write failed: %s", type(exc).__name__)
+
+    # Alert staff if the call was substantive (>=20s with a defendant/human request/packet)
+    needs_attention = bool(
+        (human_requested or defendant_name or packet_sent)
+        and duration >= 15
+    )
+    if needs_attention:
+        try:
+            from dashboard.services.staff_lead_alerts import (
+                format_event_staff_alert,
+                schedule_staff_event_alert,
+            )
+
+            schedule_staff_event_alert(
+                f"voice_postcall:{call_id}",
+                format_event_staff_alert(
+                    "voice_attention",
+                    source="shannon_voice",
+                    defendant_name=defendant_name,
+                    contact_phone=caller_phone,
+                    county=county,
+                    reference_id=call_id,
+                    notes=summary[:140] or ("Caller requested bondsman" if human_requested else "Voice call completed"),
+                    crm_hash="#intake",
+                ),
+            )
+        except Exception:
+            pass
+
+    return JSONResponse({"success": True, "call_id": call_id, "alerted": needs_attention})

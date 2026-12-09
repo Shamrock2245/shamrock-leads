@@ -500,10 +500,10 @@ async def payment_webhook(request: Request, booking_number: str = Query(default=
     # plan installment that was not an idempotent replay. Refunds and failures
     # alert from the recorder. Internal booking keys are not printed.
     if fresh_charge or (plan_handled and status == "approved" and not recorded.get("duplicate")):
+        shown = recorded.get("amount") if not plan_handled else amount
         slack_webhook_url = os.getenv("SLACK_WEBHOOK_URL") or os.getenv("SLACK_WEBHOOK_LEADS", "")
         if slack_webhook_url:
             try:
-                shown = recorded.get("amount") if not plan_handled else amount
                 async with httpx.AsyncClient(timeout=10) as client:
                     await client.post(slack_webhook_url, json=redact_internal_keys({
                         "text": (
@@ -514,6 +514,29 @@ async def payment_webhook(request: Request, booking_number: str = Query(default=
                     }))
             except Exception:
                 logger.warning("[payment_webhook] Slack alert failed")
+        try:
+            from dashboard.services.staff_lead_alerts import (
+                format_event_staff_alert,
+                schedule_staff_event_alert,
+            )
+
+            txn_key = str(recorded.get("transaction_id") or transaction_id or f"{booking_number}_{shown}")
+            schedule_staff_event_alert(
+                f"payment:{txn_key}",
+                format_event_staff_alert(
+                    "payment_received",
+                    source="swipesimple",
+                    defendant_name=str(defendant_name or ""),
+                    contact_name=str(customer_name or ""),
+                    contact_phone=str(indemnitor_phone or ""),
+                    amount=f"${float(shown or 0):,.2f}",
+                    reference_id=str(booking_number or txn_key),
+                    notes=f"{card_brand} ****{card_last4}".strip(),
+                    crm_hash="#payments",
+                ),
+            )
+        except Exception:
+            logger.debug("[payment_webhook] staff alert skipped")
 
     if not review_hold:
         try:
@@ -620,11 +643,19 @@ async def wix_intake_webhook(request: Request, api_key: str = Query(default=""))
     else:
         flat = data
         flat_landing = wiz.extract_landing(data)
+        is_contact = (
+            str(data.get("source") or "").strip().lower() == "wix_contact"
+            or str(data.get("form_type") or "").strip().lower() == "contact_inquiry"
+        )
         extra = {
             "intake_source": "website",
             "landing": flat_landing or None,
         }
-        source_detail = "wix_legacy_flat"
+        if is_contact:
+            extra["form_type"] = "contact_inquiry"
+            source_detail = "wix_contact_form"
+        else:
+            source_detail = "wix_legacy_flat"
     extra["source_detail"] = source_detail
 
     # Audit copy is redacted (no SSN, no uploads).

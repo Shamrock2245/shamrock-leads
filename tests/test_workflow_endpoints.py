@@ -129,12 +129,14 @@ def test_saved_intake_reaches_sheets_and_slack_fakes(intake_app):
     outbox = FakeDB()
     with patch("dashboard.extensions.get_collection", side_effect=outbox.get_collection), \
          patch.object(fo, "_send_sheets", AsyncMock(return_value=(True, "", False))) as sheets, \
-         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))) as slack:
+         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))) as slack, \
+         patch.object(fo, "_send_staff_sms", AsyncMock(return_value=(True, "", False))) as staff_sms:
         _run(fo.enqueue(doc))
         result = _run(fo.process_intake(doc["intake_id"]))
-    assert result == {"sheets": "sent", "slack": "sent"}
+    assert result == {"sheets": "sent", "slack": "sent", "staff_sms": "sent"}
     sheets.assert_awaited_once()
     slack.assert_awaited_once()
+    staff_sms.assert_awaited_once()
     payloads = [row["payload"] for row in outbox[fo.OUTBOX].docs]
     blob = str(payloads)
     assert "2395550101" not in blob

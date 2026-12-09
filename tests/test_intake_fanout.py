@@ -59,27 +59,31 @@ def _run(coro):
 
 def test_success_path(db):
     with patch.object(fo, "_send_sheets", AsyncMock(return_value=(True, "", False))) as sh, \
-         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))) as sl:
+         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))) as sl, \
+         patch.object(fo, "_send_staff_sms", AsyncMock(return_value=(True, "", False))) as st:
         async def go():
             await fo.enqueue(DOC)
             return await fo.process_intake("WX-TEST1")
         out = _run(go())
-    assert out == {"sheets": "sent", "slack": "sent"}
-    sh.assert_awaited_once(); sl.assert_awaited_once()
+    assert out == {"sheets": "sent", "slack": "sent", "staff_sms": "sent"}
+    sh.assert_awaited_once(); sl.assert_awaited_once(); st.assert_awaited_once()
     # re-processing does not resend
-    with patch.object(fo, "_send_sheets", AsyncMock()) as sh2, patch.object(fo, "_send_slack", AsyncMock()) as sl2:
+    with patch.object(fo, "_send_sheets", AsyncMock()) as sh2, \
+         patch.object(fo, "_send_slack", AsyncMock()) as sl2, \
+         patch.object(fo, "_send_staff_sms", AsyncMock()) as st2:
         _run(fo.process_intake("WX-TEST1"))
-        sh2.assert_not_awaited(); sl2.assert_not_awaited()
+        sh2.assert_not_awaited(); sl2.assert_not_awaited(); st2.assert_not_awaited()
 
 
 def test_failure_is_recorded_and_retried_with_backoff(db):
     with patch.object(fo, "_send_sheets", AsyncMock(side_effect=RuntimeError("boom"))), \
-         patch.object(fo, "_send_slack", AsyncMock(return_value=(False, "", True))):
+         patch.object(fo, "_send_slack", AsyncMock(return_value=(False, "", True))), \
+         patch.object(fo, "_send_staff_sms", AsyncMock(return_value=(True, "", False))):
         async def go():
             await fo.enqueue(DOC)
             return await fo.process_intake("WX-TEST1")
         out = _run(go())  # _deliver catches the exception
-    assert out == {"sheets": "failed", "slack": "skipped_unconfigured"}
+    assert out == {"sheets": "failed", "slack": "skipped_unconfigured", "staff_sms": "sent"}
     rows = {r["target"]: r for r in db[fo.OUTBOX].docs}
     assert rows["sheets"]["attempts"] == 1 and "boom" in rows["sheets"]["last_error"]
     assert rows["sheets"]["next_attempt_at"] > datetime.now(timezone.utc) + timedelta(seconds=30)
@@ -99,7 +103,8 @@ def test_failure_is_recorded_and_retried_with_backoff(db):
 
 def test_dead_after_max_attempts(db):
     with patch.object(fo, "_send_sheets", AsyncMock(return_value=(False, "500", False))), \
-         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))):
+         patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))), \
+         patch.object(fo, "_send_staff_sms", AsyncMock(return_value=(True, "", False))):
         _run(fo.enqueue(DOC))
         for r in db[fo.OUTBOX].docs:
             if r["target"] == "sheets":
@@ -140,7 +145,8 @@ def test_schedule_after_save_is_fire_and_forget(db):
 
     async def go():
         with patch.object(fo, "_send_sheets", slow_sheets), \
-             patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))):
+             patch.object(fo, "_send_slack", AsyncMock(return_value=(True, "", False))), \
+             patch.object(fo, "_send_staff_sms", AsyncMock(return_value=(True, "", False))):
             task = fo.schedule_after_save(DOC)
             assert task is not None and not task.done()  # returned before delivery
             await task
