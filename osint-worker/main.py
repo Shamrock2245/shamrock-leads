@@ -128,7 +128,7 @@ class ScanRequestV2(BaseModel):
     engines: List[str] = Field(
         default_factory=lambda: ["maigret", "tookie", "sherlock"],
         description=(
-            "Engines: maigret, tookie, sherlock, blackbird, spiderfoot, ignorant, holehe, hibf, toutatis, instaloader, exiftool, ghunt, h8mail"
+            "Engines: maigret, whatsmyname, tookie, sherlock, blackbird, spiderfoot, ignorant, holehe, hibf, toutatis, instaloader, exiftool, phone_intel, ghunt, h8mail"
         ),
     )
     second_opinion: bool = False
@@ -321,6 +321,7 @@ async def scan_v2(
 
     valid_engines = {
         "maigret",
+        "whatsmyname",
         "tookie",
         "sherlock",
         "blackbird",

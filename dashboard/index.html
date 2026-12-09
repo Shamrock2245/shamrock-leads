@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="/sl-multi-state.css?v=2">
   <link rel="stylesheet" href="/sl-premium.css?v=3">
   <link rel="stylesheet" href="/sl-enrichment.css?v=1">
-  <link rel="stylesheet" href="/sl-osint.css?v=7">
+  <link rel="stylesheet" href="/sl-osint.css?v=8">
   <link rel="stylesheet" href="/sl-palantir.css?v=6">
   <link rel="stylesheet" href="/sl-alpr.css?v=2">
   <link rel="stylesheet" href="/sl-bond-intelligence.css?v=5">
@@ -5930,7 +5930,7 @@
             <span class="osint-queue-info" id="osintQueueInfo">0 running · 0 scans</span>
           </div>
           <h2>🕵️ OSINT Skip-Trace Workstation</h2>
-          <p>Run all 14 intelligence packages, Phone Intel Suite &amp; location lures with zero terminal commands — click a mission, load a skip, or launch any tool directly.</p>
+          <p>Run all 15 intelligence packages, Phone Intel Suite &amp; location lures with zero terminal commands — click a mission, load a skip, or launch any tool directly. Results are unverified leads, not a consumer report.</p>
         </div>
 
         <!-- 1-Click Quick-Load Skip / Active Bond Search -->
@@ -5969,7 +5969,7 @@
       <button type="button" role="tab" id="osintTabBtnEngines" class="osint-subtab-btn" data-subtab="engines" aria-selected="false" onclick="SLOSINT.switchSubtab('engines')">
         <span class="subtab-icon" aria-hidden="true">🧰</span>
         <span class="subtab-label">Package Launcher</span>
-        <span class="subtab-pill" id="osintEngineCountBadge">14</span>
+        <span class="subtab-pill" id="osintEngineCountBadge">15</span>
       </button>
       <button type="button" role="tab" id="osintTabBtnGeo" class="osint-subtab-btn" data-subtab="geo" aria-selected="false" onclick="SLOSINT.switchSubtab('geo')">
         <span class="subtab-icon" aria-hidden="true">📸</span>
@@ -6122,6 +6122,7 @@
             <!-- Package Toggle Chips -->
             <div class="osint-engine-chips">
               <button type="button" class="osint-engine-chip active" data-engine="maigret" title="First-pass username search (top 80 sites). Enable Tookie/Sherlock for deeper sweeps."><span class="chip-dot"></span>Maigret</button>
+              <button type="button" class="osint-engine-chip" data-engine="whatsmyname" title="WhatsMyName dataset username check. Unverified leads, scored with Maigret."><span class="chip-dot"></span>WhatsMyName</button>
               <button type="button" class="osint-engine-chip" data-engine="tookie" title="Tookie-OSINT V4 — high-speed username sweep &amp; webscrape"><span class="chip-dot"></span>🚀 Tookie-OSINT</button>
               <button type="button" class="osint-engine-chip" data-engine="sherlock" title="Sherlock — social username cross-check across 400+ sites"><span class="chip-dot"></span>Sherlock</button>
               <button type="button" class="osint-engine-chip" data-engine="blackbird" title="WhatsMyName fast username &amp; email footprinting"><span class="chip-dot"></span>Blackbird</button>
@@ -6215,7 +6216,7 @@
                     <code>module coverage</code>
                   </div>
                   <div class="osint-pill-row">
-                    <button type="button" class="osint-flag-pill" id="osintFlagHoleheAll" onclick="SLOSINT.toggleCliOption('holehe_all_modules')">✉️ Holehe All 120+ Sites</button>
+                    <button type="button" class="osint-flag-pill" id="osintFlagHoleheAll" onclick="SLOSINT.toggleCliOption('holehe_all_modules')">✉️ Holehe include password-recovery sites</button>
                     <button type="button" class="osint-flag-pill" id="osintFlagSfDeep" onclick="SLOSINT.toggleSpiderfootProfile()">🕷️ SpiderFoot Full Graph</button>
                   </div>
                 </div>
@@ -6290,6 +6291,7 @@
         <div class="osint-card osint-studio-card">
           <div class="osint-card-head-row" style="margin-bottom:10px">
             <div class="osint-card-title" style="margin:0">📞 Phone Intelligence Suite</div>
+            <p class="osint-unverified-note">Unverified lead. PhoneInfoga 2.11.0 runs as a separate program and is merged into this result. No call or text is sent.</p>
             <span class="osint-admin-badge" title="Strictly passive public-data checks — never sends SMS or triggers 2FA">🔇 100% Silent</span>
           </div>
           <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px;line-height:1.45">
@@ -6492,6 +6494,7 @@
               <option value="tookie">🚀 Tookie-OSINT V4 — Fast Username Sweep</option>
               <option value="sherlock">🔎 Sherlock — 400+ Social Sites</option>
               <option value="maigret">🕵️ Maigret — Deep Username + Bio</option>
+              <option value="whatsmyname">🪪 WhatsMyName — Username dataset check</option>
               <option value="blackbird">🐦 Blackbird — Username or Email</option>
               <option value="spiderfoot">🕷️ SpiderFoot — Multi-Source Graph</option>
               <option value="ignorant">📱 Ignorant — Passive Phone Check</option>
@@ -6568,8 +6571,30 @@
 
         <!-- Right: Aggregated Geo-Points -->
         <div class="osint-card">
-          <div class="osint-card-title">🗺️ Discovered Geolocation Points</div>
-          <p style="font-size:0.74rem;color:var(--osint-muted);margin:0 0 12px">Every GPS coordinate and reverse-geocoded street address extracted across uploaded photos and subject scans.</p>
+          <div class="osint-card-title">🗺️ Subject Sightings</div>
+          <p class="osint-unverified-note">Photo GPS and coordinate-bearing posts for the loaded subject. Defendant and indemnitor points stay separate. Area-code guesses stay off unless you include them.</p>
+          <div class="osint-sightings-filters">
+            <label for="osintSightSource">Source
+              <select id="osintSightSource">
+                <option value="all">All sources</option>
+                <option value="exiftool">ExifTool photo GPS</option>
+                <option value="ghunt">Google Maps / GHunt</option>
+                <option value="maigret">Maigret</option>
+                <option value="whatsmyname">WhatsMyName</option>
+                <option value="phone_intel">Phone area code</option>
+              </select>
+            </label>
+            <label for="osintSightFrom">From
+              <input type="date" id="osintSightFrom" />
+            </label>
+            <label for="osintSightTo">To
+              <input type="date" id="osintSightTo" />
+            </label>
+            <label class="osint-sight-check" for="osintSightArea">
+              <input type="checkbox" id="osintSightArea" /> Include area-code estimates
+            </label>
+          </div>
+          <div id="osintSightingsMap" class="osint-sightings-map" role="region" aria-label="Sightings map"></div>
           <div id="osintGeoPointsList">
             <div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No geolocation points discovered yet. Upload a GPS-tagged photo or run a scan to populate.</div></div>
           </div>
@@ -7039,7 +7064,7 @@
 <script defer src="/sl-social.js?v=2"></script>
 <script defer src="/sl-enrichment.js?v=1"></script>
 <script defer src="/sl-tasks.js?v=3"></script>
-<script defer src="/sl-osint.js?v=16"></script>
+<script defer src="/sl-osint.js?v=17"></script>
 <script defer src="/sl-palantir.js?v=6"></script>
 <script defer src="/sl-alpr.js?v=3"></script>
 <script defer src="/sl-paperwork.js?v=6"></script>

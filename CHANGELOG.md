@@ -3,6 +3,19 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-08 (OSINT username sweep, PhoneInfoga process, sightings map)
+
+### Added
+- **Username and email sweep (`osint-worker/identity_sweep.py`, `osint-worker/runners.py`, `dashboard/sl-osint.js`):** WhatsMyName dataset checks (pinned commit `abcb19d`, CC BY-SA 4.0, Shamrock checker, not copied tool code) run beside Maigret. Holehe 1.61 runs only as the `holehe` console script (GPL-3, not imported). Site rows carry status, confidence, sources, and a false-positive flag when markers or engines disagree. The OSINT account tab filters, sorts, exports CSV, and pivots. Timeouts and a concurrency cap fail closed.
+- **PhoneInfoga 2.11.0 (`osint-worker/phoneinfoga_cli.py`, `osint-worker/phone_intel.py`):** The pinned GPL-3 binary is a separate process. Carrier, line type, number format, and footprint/reputation links merge into the existing Phone Intel card. A conflicting carrier is kept beside the offline parse and does not replace it. No call or SMS.
+- **Sightings map (`dashboard/services/osint_sightings.py`, `GET /api/osint/sightings`):** Photo GPS and coordinate-bearing posts plot on the existing Leaflet map with source, time, and confidence. Date and source filters drop undated points inside a date window. Area-code guesses stay off unless requested. Points are stamped to defendant or indemnitor and are not mixed. The view is admin-only and audited without coordinates. Results are labeled unverified leads, not a consumer report.
+
+### Infra
+- The OSINT worker image needs a rebuild so it downloads PhoneInfoga 2.11.0 and the pinned WhatsMyName file. `docker-compose` and deploy workflows were not changed.
+
+### Tests
+- `tests/test_osint_identity_sweep.py`, `tests/test_osint_phoneinfoga_merge.py`, `tests/test_osint_sightings_map.py` (registered in CI). Fixtures only. No live network.
+
 ## [Unreleased] — 2026-12-08 (OSINT suite gap fixes)
 
 ### Fixed

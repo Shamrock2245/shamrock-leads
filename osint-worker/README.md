@@ -27,6 +27,10 @@ the Docker network. No host ports are published.
 Does **not** message the target phone. Results use `source: "ignorant"` and
 `profile_data.phone_registered: true`.
 
+### Licenses
+
+Holehe (`holehe==1.61`) and PhoneInfoga (`2.11.0`) are GPL-3 and run only as separate processes. Their source is not copied into this repo. WhatsMyName data is CC BY-SA 4.0, pinned to commit `abcb19d6809f0e963e353819c571133b45b6a106`. See `docs/osint/SWEEP_LICENSES.md`.
+
 ### Holehe notes
 
 Does **not** email the target. Results use `source: "holehe"` and

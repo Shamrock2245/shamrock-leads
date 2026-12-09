@@ -58,7 +58,7 @@ HOLEHE_SKIP_MODULES = frozenset(
     ).lower().replace(" ", "").split(",")
 ) - {""}
 
-USERNAME_ENGINES = frozenset({"maigret", "tookie", "sherlock", "blackbird"})
+USERNAME_ENGINES = frozenset({"maigret", "tookie", "sherlock", "blackbird", "whatsmyname"})
 
 # Always disable Maigret recursion / ID permutation noise
 MAIGRET_NO_RECURSION = True

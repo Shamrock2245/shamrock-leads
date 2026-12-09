@@ -40,7 +40,9 @@ from typing import List, Optional
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
-from dashboard.auth.pin_middleware import session_is_admin
+from dashboard.auth.pin_middleware import get_session_from_request, session_is_admin
+from dashboard.services.audit_service import AuditService
+from dashboard.services.osint_sightings import UNVERIFIED_LEAD_DISCLAIMER
 from dashboard.models.osint import (
     EngineType,
     FindingRelevanceUpdate,
@@ -92,6 +94,15 @@ def _validate_exif_upload(filename: str, content_type: Optional[str]) -> None:
 
 
 # ── Admin Guard ───────────────────────────────────────────────────────────────
+
+def _audit_actor(request: Request) -> str:
+    """Staff identity for the audit log. Never the admin key."""
+    sess = get_session_from_request(request) or {}
+    email = str(sess.get("email") or "").strip()
+    if email and "@" in email:
+        return email[:120]
+    return "admin"
+
 
 def _require_admin(
     request: Request,
@@ -150,6 +161,64 @@ async def osint_subject_lookup(
     return {"results": results, "count": len(results)}
 
 
+@router.get("/sightings", summary="Subject sightings from photo GPS and sweep locations")
+async def osint_sightings(
+    request: Request,
+    subject_type: str = Query(..., pattern="^(defendant|indemnitor)$"),
+    subject_id: str = Query(..., min_length=1, max_length=120),
+    source: Optional[str] = Query(None, max_length=40),
+    date_from: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_to: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    include_area_code: bool = Query(False),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """Admin-only map points for one subject. Defendant and indemnitor stay separate."""
+    _require_admin(request, x_admin_key, x_admin_token)
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="date_from is after date_to.")
+    svc = get_osint_service()
+    try:
+        rows = await svc.list_sightings(
+            subject_type=subject_type,
+            subject_id=subject_id,
+            source=source,
+            date_from=date_from,
+            date_to=date_to,
+            include_area_code=include_area_code,
+        )
+    except Exception:
+        log.error("OSINT sightings read failed")
+        raise HTTPException(status_code=503, detail="Sightings could not be read.")
+    try:
+        await AuditService.log_event(
+            entity_type=subject_type,
+            entity_id=subject_id,
+            action="osint_sightings_view",
+            details={
+                "sighting_count": len(rows),
+                "source_filter": source or "all",
+                "include_area_code": include_area_code,
+            },
+            actor=_audit_actor(request),
+            actor_type="admin",
+            event_context="osint_intelligence",
+        )
+    except Exception:
+        log.error("OSINT sightings audit failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Sightings were not returned because the audit log could not be written.",
+        )
+    return {
+        "sightings": rows,
+        "count": len(rows),
+        "subject_type": subject_type,
+        "subject_id": subject_id,
+        "disclaimer": UNVERIFIED_LEAD_DISCLAIMER,
+    }
+
+
 @router.get("/phone/skip-batch", summary="Load prioritized skip / active bond phone numbers for batch recon")
 async def osint_phone_skip_batch(
     request: Request,
@@ -185,7 +254,7 @@ async def osint_phone_recon(
             detail="OSINT worker not ready for phone recon (ready_for_scans=false).",
         )
     try:
-        return await svc.run_phone_batch(body.model_dump(), actor="admin")
+        return await svc.run_phone_batch(body.model_dump(), actor=_audit_actor(request))
     except Exception as exc:
         log.error("Phone recon failed: %s", type(exc).__name__)
         raise HTTPException(
@@ -255,7 +324,7 @@ async def initiate_scan(
         )
 
     try:
-        scan_id = await svc.run_scan(body, actor="admin")
+        scan_id = await svc.run_scan(body, actor=_audit_actor(request))
     except Exception as exc:
         log.error("Failed to initiate OSINT scan: %s", exc)
         raise HTTPException(status_code=500, detail=f"Scan initiation failed: {exc}") from exc
