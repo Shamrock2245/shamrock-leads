@@ -15,7 +15,7 @@ Source contract (recon 2026-10-08, docs/recon/FL_ORANGE_BESTJAIL_2026-10-08.md):
         a date of birth), ``GENDER``, ``RACE``, ``CELL`` and address fields.
       - ``getCharges/<bookingNumber>``: one row per charge with ``Charge``,
         ``BondAmount`` (``"1500.00"`` or blank), ``ArrestingAgency``,
-        ``CourtCaseNumber``, ``CaseStatus``.
+        ``CourtCaseNumber``, ``CaseStatus``, and optional ``CourtLocation``.
   * Booking_Number = source ``bookingNumber`` (8 digits, ``YY`` + sequence).
     The roster lists a booking once per name on file (aliases): almost every
     one of the 2,863 current bookings on 2026-10-08 came back under more than
@@ -31,6 +31,12 @@ Source contract (recon 2026-10-08, docs/recon/FL_ORANGE_BESTJAIL_2026-10-08.md):
   * Bond is the sum of the published ``BondAmount`` cells. No published cell
     (or no charges, or a failed charges fetch) → ``Bond_Amount=""`` (unknown),
     never ``$0.00``. A published ``0.00`` stays ``0.00``.
+  * ``Court_Location`` is the distinct non-blank published ``CourtLocation``
+    values, in source order, joined with ``" | "``. Blank, null, or a missing
+    key is ``""``. A published ``"0"`` stays ``"0"``. Each ``charge_details``
+    row stores that charge's value as ``court_location``. A row without
+    ``CourtLocation`` is not drift. ``CaseSequence``, ``Note``, and
+    ``CaseStatusAdd`` are not stored.
   * ``BIRTH`` is an age, so it goes to ``Age_At_Arrest``; DOB stays empty.
   * Status: a published custody field wins (``published_status``). Otherwise
     roster presence means in custody: the county labels the roster "Current
@@ -149,9 +155,15 @@ def parse_charges(data: Any) -> Dict[str, Any]:
     whose fetch failed rather than calling this with ``None``. Any other
     shape, or a row without ``Charge``/``BondAmount``, is contract drift and
     raises, so a changed response can never blank known charges or bonds.
+    ``CourtLocation`` is copied with ``_clean`` onto each charge detail and
+    collected, distinct and in source order, as ``court_locations``. A missing
+    ``CourtLocation`` key is not drift.
     """
     if data is None:
-        return {"charges": [], "details": [], "bond": "", "agency": "", "case_numbers": []}
+        return {
+            "charges": [], "details": [], "bond": "", "agency": "",
+            "case_numbers": [], "court_locations": [],
+        }
     if not isinstance(data, list):
         raise OrangeContractError("Orange: getCharges is not a JSON list")
     charges: List[str] = []
@@ -160,6 +172,7 @@ def parse_charges(data: Any) -> Dict[str, Any]:
     any_unpublished = False
     agency = ""
     cases: List[str] = []
+    locations: List[str] = []
     for row in data:
         if not isinstance(row, dict) or any(k not in row for k in CHARGE_ROW_KEYS):
             raise OrangeContractError("Orange: getCharges row drift")
@@ -174,6 +187,11 @@ def parse_charges(data: Any) -> Dict[str, Any]:
         case = _clean(row.get("CourtCaseNumber"))
         if case and case not in cases:
             cases.append(case)
+        # Published text only. Blank, null, and a missing key are "".
+        # A published "0" is kept. Not a drift key.
+        loc = _clean(row.get("CourtLocation"))
+        if loc and loc not in locations:
+            locations.append(loc)
         if not agency:
             agency = _clean(row.get("ArrestingAgency"))
         if charge:
@@ -186,6 +204,7 @@ def parse_charges(data: Any) -> Dict[str, Any]:
                     "bond_amount": amount,
                     "case_number": case,
                     "case_status": _clean(row.get("CaseStatus")),
+                    "court_location": loc,
                 }
             )
     return {
@@ -196,6 +215,7 @@ def parse_charges(data: Any) -> Dict[str, Any]:
         "bond": f"{sum(amounts):.2f}" if amounts and not any_unpublished else "",
         "agency": agency,
         "case_numbers": cases,
+        "court_locations": locations,
     }
 
 
@@ -265,6 +285,7 @@ def build_record(booking: str, name: str, detail: Dict[str, Any], charges: Dict[
         Charges=" | ".join(charges["charges"]),
         Bond_Amount=charges["bond"],
         Case_Number=" | ".join(charges["case_numbers"]),
+        Court_Location=" | ".join(charges["court_locations"]),
         Agency=charges["agency"],
         Status=roster_status(detail),
         Detail_URL=ROSTER_URL,
