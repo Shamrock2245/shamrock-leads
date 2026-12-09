@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-08 (OSINT suite gap fixes)
+
+### Fixed
+- **Skip-batch phone loader (`dashboard/services/osint_service.py`, `dashboard/sl-osint.js`):** `GET /api/osint/phone/skip-batch` queries forfeited, alert, monitoring, then active bonds in that order, and keeps paging each status until the cap is filled with unique usable numbers or that status is exhausted. Duplicate or unusable numbers no longer hide an older distinct number. Indemnitor phones are their own rows and keep the indemnitor id, not the defendant's. Quick-load search that matches an indemnitor name or phone returns an indemnitor record (own name, phone, and id) and does not copy the defendant's email, handles, or plate onto that hit.
+- **Phone recon errors (`dashboard/routers/osint_api.py`, `dashboard/services/osint_service.py`, `osint-worker/main.py`, `osint-worker/runners.py`):** Worker failures return a fixed message. Exception text and response bodies, which can contain the number under test, are not copied into the API response or the worker error field.
+- **Hudson Rock payload (`osint-worker/phone_intel.py`):** Infostealer hits keep compromise date and operating system only. Computer names, malware paths, and stolen logins/passwords are dropped before the result reaches the dashboard.
+- **Ignorant platform filter (`osint-worker/runners.py`):** An explicit platform list that matches nothing no longer falls through and runs every module.
+- **OSINT result actions (`dashboard/sl-osint.js`):** Pivot, open, copy, Trape, and iMessage buttons no longer build inline `onclick` handlers from names, phones, or URLs.
+- **Duplicate worker route (`osint-worker/main.py`):** Removed the second identical `POST /v2/phone/batch` registration.
+- **DocuSeal void steps (`.agent/workflows/human-in-the-loop-safeguards.md`):** The void checklist no longer tells agents to call the retired SignNow API.
+- **Arrest heatmap (`dashboard/sl-analytics-apex.js`, `dashboard/routers/analytics.py`):** County names are no longer cut to 10 characters, counts above 99 stay in the high color band, and the heatmap day window is bounded to 1–366.
+
+### Tests
+- Extended `tests/test_osint_phone_intel.py` and `tests/test_crm_dashboard_polish.py`.
+
 ## [Unreleased] — 2026-12-08 (Unified Passive Phone Intelligence Suite — PhoneInfoga, Ignorant, phonsint, SearchPhone, PhoneIntel & SpiderFoot)
 
 ### Added

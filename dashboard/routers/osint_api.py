@@ -188,7 +188,10 @@ async def osint_phone_recon(
         return await svc.run_phone_batch(body.model_dump(), actor="admin")
     except Exception as exc:
         log.error("Phone recon failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail=f"Phone recon failed: {exc}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail="Phone recon failed. The OSINT worker did not return a usable result.",
+        ) from exc
 
 
 @router.post("/ghunt/login", summary="Save GHunt Companion session onto the OSINT worker")

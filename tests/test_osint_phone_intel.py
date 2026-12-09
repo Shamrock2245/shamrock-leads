@@ -191,7 +191,9 @@ async def test_run_phone_intel_full_passive_aggregation(monkeypatch):
                             "date_compromised": "2025-11-01",
                             "operating_system": "Windows 11",
                             "computer_name": "DESKTOP-XYZ",
-                            "top_logins": ["instagram.com"],
+                            "malware_path": "C:\\Users\\secret\\malware.exe",
+                            "top_logins": ["victim@example.com:hunter2"],
+                            "top_passwords": ["hunter2"],
                         }
                     ],
                 },
@@ -254,6 +256,15 @@ async def test_run_phone_intel_full_passive_aggregation(monkeypatch):
     assert any("GitHub" in a["platform"] for a in res["accounts"])
     assert any("SerpAPI" in a["platform"] for a in res["accounts"])
     assert any(e["type"] == "breach" and "Hudson Rock" in e["value"] for e in res["entities"])
+    hr_hits = pi["checks"]["hudsonrock"]["hits"]
+    assert hr_hits and hr_hits[0]["operating_system"] == "Windows 11"
+    assert "top_logins" not in hr_hits[0]
+    assert "computer_name" not in hr_hits[0]
+    dumped = repr(res)
+    assert "DESKTOP-XYZ" not in dumped
+    assert "hunter2" not in dumped
+    assert "victim@example.com" not in dumped
+    assert "malware.exe" not in dumped
     assert any("Tellows Reputation Score: 7/9" in e["value"] for e in res["entities"])
     assert pi["checks"]["reputation"]["comment_count"] == 14
     assert set(pi["dorks"].keys()) == {"social", "people", "reputation", "disposable", "web"}
@@ -543,7 +554,7 @@ def test_phone_intel_suite_frontend_and_docker_contracts():
         'id="piChkSpiderfoot"',
         'id="piChkSerpApi"',
         "sl-osint.css?v=7",
-        "sl-osint.js?v=14",
+        "sl-osint.js?v=16",
     ):
         assert el_id in html, f"Missing {el_id} in dashboard/index.html"
 
@@ -576,3 +587,273 @@ def test_phone_intel_suite_frontend_and_docker_contracts():
 
     # Build-time smoke assertion in worker Dockerfile
     assert "assert p['phone_intel']['available'] is True" in dockerfile
+
+    # Result actions must not interpolate names or numbers into inline handlers.
+    assert 'data-osint-act="trape-phone"' in js
+    assert 'data-osint-act="pivot"' in js
+    assert 'onclick="SLOSINT.sendPhoneToTrape(' not in js
+    assert 'onclick="SLOSINT.pivotToScan(' not in js
+    worker_main_src = (ROOT / "osint-worker" / "main.py").read_text(encoding="utf-8")
+    assert worker_main_src.count('@app.post("/v2/phone/batch")') == 1
+
+
+def test_select_ignorant_websites_fails_closed():
+    def _mod(name: str):
+        def _fn():
+            return None
+
+        _fn.__name__ = name
+        _fn.__module__ = f"ignorant.modules.{name}"
+        return _fn
+
+    sites = [_mod("instagram"), _mod("snapchat"), _mod("amazon")]
+    selected, err = worker_runners.select_ignorant_websites(sites, ["snapchat"])
+    assert err is None
+    assert [s.__name__ for s in selected] == ["snapchat"]
+
+    selected, err = worker_runners.select_ignorant_websites(sites, ["not-a-site"])
+    assert selected == []
+    assert err and "matched" in err
+
+    selected, err = worker_runners.select_ignorant_websites(sites, [])
+    assert selected == []
+    assert err and "no platforms" in err
+
+    selected, err = worker_runners.select_ignorant_websites(sites, None)
+    assert err is None
+    assert len(selected) == 3
+
+
+class _AsyncCursor:
+    def __init__(self, docs):
+        self.docs = list(docs)
+        self._skip = 0
+        self._limit = None
+
+    def sort(self, key, direction=1):
+        self.docs.sort(key=lambda d: str(d.get(key) or ""), reverse=int(direction) < 0)
+        return self
+
+    def skip(self, n):
+        self._skip = int(n)
+        return self
+
+    def limit(self, n):
+        self._limit = int(n)
+        return self
+
+    def __aiter__(self):
+        docs = self.docs[self._skip:]
+        if self._limit is not None:
+            docs = docs[: self._limit]
+
+        async def _gen():
+            for doc in docs:
+                yield doc
+
+        return _gen()
+
+
+def _doc_matches(doc: Dict[str, Any], query: Dict[str, Any]) -> bool:
+    status_q = query.get("status") or {}
+    status = str(doc.get("status") or "")
+    if "$in" in status_q and status not in status_q["$in"]:
+        return False
+    if "$nin" in status_q and status in status_q["$nin"]:
+        return False
+    clauses = query.get("$or") or []
+    if not clauses:
+        return True
+    for clause in clauses:
+        for field, cond in clause.items():
+            val = doc.get(field)
+            if isinstance(cond, dict) and "$regex" in cond:
+                import re as _re
+                flags = _re.I if "i" in str(cond.get("$options") or "") else 0
+                if isinstance(val, str) and _re.search(cond["$regex"], val, flags):
+                    return True
+            elif isinstance(cond, dict) and ("$exists" in cond or "$nin" in cond):
+                banned = cond.get("$nin") or [None, ""]
+                if cond.get("$exists", True) and val not in banned and val not in (None, ""):
+                    return True
+    return False
+
+
+class _FakeBonds:
+    def __init__(self, docs):
+        self.docs = docs
+
+    def find(self, query, projection=None):
+        return _AsyncCursor([d for d in self.docs if _doc_matches(d, query)])
+
+
+@pytest.mark.asyncio
+async def test_skip_phone_batch_prioritizes_forfeited_and_includes_indemnitor():
+    active = [
+        {
+            "defendant_name": f"Active {i}",
+            "defendant_id": f"a{i}",
+            "status": "active",
+            "defendant_phone": f"239555{1000 + i:04d}",
+            "updated_at": "2026-12-01",
+        }
+        for i in range(30)
+    ]
+    docs = active + [
+        {
+            "defendant_name": "Gone",
+            "defendant_id": "ex",
+            "status": "exonerated",
+            "defendant_phone": "2395550888",
+            "updated_at": "2026-12-08",
+        },
+        {
+            "defendant_name": "Dual Line",
+            "defendant_id": "dual",
+            "status": "alert",
+            "defendant_phone": "2395550301",
+            "indemnitor_phone": "2395550302",
+            "indemnitor_name": "Indy Dual",
+            "updated_at": "2026-06-01",
+        },
+        {
+            "defendant_name": "Skip Target",
+            "defendant_id": "forf-1",
+            "status": "Forfeited",
+            "indemnitor_phone": "(239) 555-0299",
+            "indemnitor_name": "Pat Cosigner",
+            "indemnitor_id": "ind-pat",
+            "updated_at": "2020-01-01",
+        },
+    ]
+    svc = OSINTService()
+
+    async def _rows():
+        return await svc.get_skip_phone_batch(limit=4)
+
+    # Bind after construction so the method uses the fake collection.
+    svc._get_db = lambda: {"active_bonds": _FakeBonds(docs)}  # type: ignore[method-assign]
+    rows = await _rows()
+    assert rows[0]["status"] == "Forfeited"
+    assert rows[0]["role"] == "indemnitor"
+    assert rows[0]["subject_type"] == "indemnitor"
+    assert rows[0]["subject_id"] == "ind-pat"
+    assert rows[0]["subject_id"] != "forf-1"
+    assert "0299" in "".join(ch for ch in rows[0]["phone"] if ch.isdigit())
+    roles = {(r["role"], "".join(ch for ch in r["phone"] if ch.isdigit())[-4:]) for r in rows}
+    assert ("defendant", "0301") in roles
+    assert ("indemnitor", "0302") in roles
+    assert all("0888" not in "".join(ch for ch in r["phone"] if ch.isdigit()) for r in rows)
+    assert rows[0]["status"].lower() == "forfeited"
+    assert all(r["status"].lower() != "active" or rows.index(r) > 0 for r in rows)
+    indemnitor_rows = [r for r in rows if r["role"] == "indemnitor" and r["label"].startswith("Indy")]
+    assert indemnitor_rows and indemnitor_rows[0]["subject_id"] == ""
+    assert indemnitor_rows[0]["subject_id"] != "dual"
+
+
+@pytest.mark.asyncio
+async def test_skip_phone_batch_pages_past_duplicate_numbers():
+    """Twenty-plus copies of one forfeited number must not hide the next distinct one."""
+    docs = []
+    for i in range(30):
+        docs.append({
+            "defendant_name": f"Dup {i}",
+            "defendant_id": f"dup-{i}",
+            "status": "forfeited",
+            "defendant_phone": "2395550001",
+            "updated_at": f"2026-11-{i + 1:02d}",
+        })
+    docs.append({
+        "defendant_name": "Older Distinct",
+        "defendant_id": "old-1",
+        "status": "forfeited",
+        "defendant_phone": "2395550002",
+        "updated_at": "2020-01-01",
+    })
+    docs.append({
+        "defendant_name": "Active Filler",
+        "defendant_id": "act-1",
+        "status": "active",
+        "defendant_phone": "2395550003",
+        "updated_at": "2026-12-31",
+    })
+    svc = OSINTService()
+    svc._get_db = lambda: {"active_bonds": _FakeBonds(docs)}  # type: ignore[method-assign]
+    rows = await svc.get_skip_phone_batch(limit=2)
+    last4 = ["".join(ch for ch in r["phone"] if ch.isdigit())[-4:] for r in rows]
+    assert last4 == ["0001", "0002"]
+    assert all(r["status"] == "forfeited" for r in rows)
+    assert all(r["subject_type"] == "defendant" for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_subject_lookup_ranks_forfeited_and_matches_indemnitor_phone():
+    docs = [
+        {
+            "defendant_name": "Ann Smith",
+            "defendant_id": "ann",
+            "status": "active",
+            "defendant_phone": "2395550101",
+            "defendant_email": "ann@example.test",
+            "social_handles": ["annsmith"],
+            "license_plate": "ABC123",
+            "indemnitor_phone": "(239) 555-0199",
+            "indemnitor_name": "Pat Cosigner",
+            "indemnitor_id": "ind-pat",
+            "indemnitor_email": "pat@example.test",
+        },
+        {
+            "defendant_name": "Bob Smith",
+            "defendant_id": "bob",
+            "status": "forfeited",
+            "defendant_phone": "2395550102",
+        },
+    ]
+    svc = OSINTService()
+    svc._get_db = lambda: {  # type: ignore[method-assign]
+        "active_bonds": _FakeBonds(docs),
+        "defendants": _FakeBonds([]),
+        "indemnitors": _FakeBonds([]),
+    }
+    ranked = await svc.lookup_subjects("Smith", limit=1)
+    assert len(ranked) == 1
+    assert ranked[0]["full_name"] == "Bob Smith"
+    assert ranked[0]["status"] == "forfeited"
+
+    by_phone = await svc.lookup_subjects("555-0199", limit=5)
+    assert len(by_phone) == 1
+    assert by_phone[0]["subject_type"] == "indemnitor"
+    assert by_phone[0]["full_name"] == "Pat Cosigner"
+    assert by_phone[0]["subject_id"] == "ind-pat"
+    assert by_phone[0]["subject_id"] != "ann"
+    assert by_phone[0]["email"] == "pat@example.test"
+    assert by_phone[0]["usernames"] == []
+    assert by_phone[0]["license_plate"] is None
+    assert "0199" in "".join(ch for ch in (by_phone[0]["phone"] or "") if ch.isdigit())
+    assert "0101" not in "".join(ch for ch in (by_phone[0]["phone"] or "") if ch.isdigit())
+
+    as_defendant = await svc.lookup_subjects("Ann Smith", limit=5)
+    assert as_defendant and as_defendant[0]["subject_type"] == "defendant"
+    assert as_defendant[0]["subject_id"] == "ann"
+    assert as_defendant[0]["phone"] == "2395550101"
+    assert all(row["subject_type"] != "indemnitor" for row in as_defendant)
+
+
+def test_phone_recon_error_does_not_echo_the_number(monkeypatch):
+    client = _make_osint_client(monkeypatch)
+    fake_svc = MagicMock()
+    fake_svc.probe_tools.return_value = {"ready_for_scans": True}
+
+    async def _boom(payload, actor="admin"):
+        raise RuntimeError("worker rejected +12395550199")
+
+    fake_svc.run_phone_batch = _boom
+    monkeypatch.setattr(osint_api, "get_osint_service", lambda: fake_svc)
+    r = client.post(
+        "/api/osint/phone/recon",
+        headers={"X-Admin-Key": "test-admin-key"},
+        json={"items": [{"phone": "+12395550100"}]},
+    )
+    assert r.status_code == 502
+    assert "12395550199" not in r.text
+    assert "worker rejected" not in r.text

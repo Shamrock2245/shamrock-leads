@@ -341,11 +341,10 @@ async def surety_breakdown():
 # ARREST HEATMAP (county × hour-of-day)
 # ─────────────────────────────────────────────────────────────────────────────
 @analytics_bp.get("/analytics/heatmap")
-async def arrest_heatmap(days: int = Query(default=30)):
+async def arrest_heatmap(days: int = Query(default=30, ge=1, le=366)):
     """Returns arrest counts grouped by county and hour of day."""
     try:
         db = get_db()
-        days = int(days)
         cutoff = (_utc_now() - timedelta(days=days)).isoformat()
         arrests_col = db["arrests"]
 

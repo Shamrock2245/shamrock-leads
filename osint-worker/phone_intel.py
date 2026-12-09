@@ -504,12 +504,12 @@ async def _check_hudsonrock(client: httpx.AsyncClient, meta: Dict[str, Any]) -> 
         for st in stealers[:5]:
             if not isinstance(st, dict):
                 continue
+            # Count and timing only. Computer names, malware paths, and
+            # top_logins/top_passwords are stolen-account material and stay off
+            # the staff payload.
             hits.append({
                 "date_compromised": st.get("date_compromised"),
                 "operating_system": st.get("operating_system"),
-                "computer_name": st.get("computer_name"),
-                "malware_path": st.get("malware_path"),
-                "top_logins": (st.get("top_logins") or [])[:5],
             })
         return {
             "status": "ok" if hits else "no_hits",
