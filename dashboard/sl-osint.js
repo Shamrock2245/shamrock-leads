@@ -2818,7 +2818,6 @@
 
   function _renderGeoPointsList() {
     _renderSightingsBoard();
-    return;
   }
 
   // ── Structured EXIF Report Renderer ───────────────────────────────

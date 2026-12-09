@@ -37,7 +37,6 @@ from core.booking_identity import redacting_csv_writer
 
 log = logging.getLogger("shamrock.osint")
 
-
 def _stamp_scan_sightings(worker_result: Dict[str, Any], *, subject_type: str, subject_id: str) -> List[Dict[str, Any]]:
     return prepare_sightings(
         worker_result.get("sightings") or [],
