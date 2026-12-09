@@ -37,6 +37,7 @@ ENGINE_LABELS: Dict[str, str] = {
     "toutatis": "Toutatis (Instagram contact info)",
     "instaloader": "Instaloader (Instagram profile)",
     "exiftool": "ExifTool (photo GPS / camera)",
+    "phone_intel": "Phone Intel Suite (carrier, burner/VoIP, dorks, mentions, OSM)",
 }
 
 CATEGORY_ORDER = ["social", "dating", "messaging", "professional", "financial", "forum", "gaming", "other"]

@@ -57,6 +57,7 @@ _ENGINE_KEYS = (
     "toutatis",
     "instaloader",
     "exiftool",
+    "phone_intel",
     "ghunt",
     "h8mail",
 )
@@ -231,6 +232,238 @@ class OSINTService:
         total = await col.count_documents({})
         return {"running": running, "total_scans": total}
 
+    async def lookup_subjects(self, q: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """Search active_bonds, defendants, and indemnitors for 1-click OSINT autofill."""
+        import re as _re
+
+        term = (q or "").strip()
+        if len(term) < 2:
+            return []
+        regex = {"$regex": _re.escape(term), "$options": "i"}
+        db = self._get_db()
+        out: List[Dict[str, Any]] = []
+        seen: set[Tuple[str, str]] = set()
+
+        def _extract_handles(doc: Dict[str, Any]) -> List[str]:
+            raw = doc.get("social_handles") or doc.get("usernames") or []
+            if isinstance(raw, str):
+                raw = [s.strip() for s in raw.split(",") if s.strip()]
+            return [str(x).strip() for x in raw if str(x).strip()][:5]
+
+        # 1. Active bonds (highest priority for skip-trace recovery: alert/forfeited/monitoring first)
+        try:
+            bonds_col = db["active_bonds"]
+            cursor = bonds_col.find(
+                {
+                    "$or": [
+                        {"defendant_name": regex},
+                        {"full_name": regex},
+                        {"booking_number": regex},
+                        {"poa_number": regex},
+                        {"case_number": regex},
+                        {"defendant_phone": regex},
+                        {"phone": regex},
+                    ]
+                },
+                {
+                    "defendant_name": 1, "full_name": 1, "defendant_id": 1,
+                    "booking_number": 1, "poa_number": 1, "case_number": 1,
+                    "county": 1, "status": 1, "bond_amount": 1,
+                    "defendant_phone": 1, "phone": 1, "defendant_email": 1, "email": 1,
+                    "license_plate": 1, "vehicle_plate": 1, "social_handles": 1, "usernames": 1,
+                },
+            ).limit(limit)
+            async for doc in cursor:
+                name = str(doc.get("defendant_name") or doc.get("full_name") or "").strip()
+                sid = str(doc.get("defendant_id") or doc.get("_id") or "")
+                key = ("defendant", name.lower() or sid)
+                if not name or key in seen:
+                    continue
+                seen.add(key)
+                out.append({
+                    "source": "active_bond",
+                    "subject_type": "defendant",
+                    "subject_id": sid,
+                    "full_name": name,
+                    "phone": str(doc.get("defendant_phone") or doc.get("phone") or "").strip() or None,
+                    "email": str(doc.get("defendant_email") or doc.get("email") or "").strip() or None,
+                    "usernames": _extract_handles(doc),
+                    "license_plate": str(doc.get("license_plate") or doc.get("vehicle_plate") or "").strip() or None,
+                    "status": str(doc.get("status") or "active"),
+                    "county": str(doc.get("county") or ""),
+                    "bond_amount": doc.get("bond_amount") or 0,
+                    "case_number": str(doc.get("case_number") or doc.get("poa_number") or doc.get("booking_number") or ""),
+                })
+        except Exception:
+            pass
+
+        # 2. Defendants
+        if len(out) < limit:
+            try:
+                def_col = db["defendants"]
+                cursor = def_col.find(
+                    {
+                        "$or": [
+                            {"full_name": regex},
+                            {"booking_number": regex},
+                            {"phone": regex},
+                            {"email": regex},
+                        ]
+                    },
+                    {
+                        "full_name": 1, "defendant_id": 1, "booking_number": 1,
+                        "county": 1, "counties": 1, "phone": 1, "email": 1,
+                        "social_handles": 1, "usernames": 1, "license_plate": 1,
+                    },
+                ).limit(limit - len(out))
+                async for doc in cursor:
+                    name = str(doc.get("full_name") or "").strip()
+                    sid = str(doc.get("defendant_id") or doc.get("_id") or "")
+                    key = ("defendant", name.lower() or sid)
+                    if not name or key in seen:
+                        continue
+                    seen.add(key)
+                    counties = doc.get("counties") or []
+                    county = str(doc.get("county") or (counties[0] if counties else ""))
+                    out.append({
+                        "source": "defendant",
+                        "subject_type": "defendant",
+                        "subject_id": sid,
+                        "full_name": name,
+                        "phone": str(doc.get("phone") or "").strip() or None,
+                        "email": str(doc.get("email") or "").strip() or None,
+                        "usernames": _extract_handles(doc),
+                        "license_plate": str(doc.get("license_plate") or "").strip() or None,
+                        "status": "defendant",
+                        "county": county,
+                        "bond_amount": 0,
+                        "case_number": str(doc.get("booking_number") or ""),
+                    })
+            except Exception:
+                pass
+
+        # 3. Indemnitors
+        if len(out) < limit:
+            try:
+                ind_col = db["indemnitors"]
+                cursor = ind_col.find(
+                    {
+                        "$or": [
+                            {"full_name": regex},
+                            {"name": regex},
+                            {"phone": regex},
+                            {"email": regex},
+                        ]
+                    },
+                    {
+                        "full_name": 1, "name": 1, "indemnitor_id": 1,
+                        "phone": 1, "email": 1, "county": 1,
+                        "social_handles": 1, "usernames": 1,
+                    },
+                ).limit(limit - len(out))
+                async for doc in cursor:
+                    name = str(doc.get("full_name") or doc.get("name") or "").strip()
+                    sid = str(doc.get("indemnitor_id") or doc.get("_id") or "")
+                    key = ("indemnitor", name.lower() or sid)
+                    if not name or key in seen:
+                        continue
+                    seen.add(key)
+                    out.append({
+                        "source": "indemnitor",
+                        "subject_type": "indemnitor",
+                        "subject_id": sid,
+                        "full_name": name,
+                        "phone": str(doc.get("phone") or "").strip() or None,
+                        "email": str(doc.get("email") or "").strip() or None,
+                        "usernames": _extract_handles(doc),
+                        "license_plate": None,
+                        "status": "indemnitor",
+                        "county": str(doc.get("county") or ""),
+                        "bond_amount": 0,
+                        "case_number": "",
+                    })
+            except Exception:
+                pass
+
+        # Prioritize forfeited/alert/monitoring active bonds at top of results
+        priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3, "defendant": 4, "indemnitor": 5}
+        out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
+        return out[:limit]
+
+    async def get_skip_phone_batch(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Pull prioritized active/alert/forfeited bond phone numbers for 1-click batch recon."""
+        db = self._get_db()
+        bonds_col = db["active_bonds"]
+        out: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        cursor = bonds_col.find(
+            {
+                "status": {"$nin": ["exonerated", "Exonerated", "closed", "Closed"]},
+                "$or": [
+                    {"defendant_phone": {"$exists": True, "$ne": ""}},
+                    {"phone": {"$exists": True, "$ne": ""}},
+                ],
+            },
+            {
+                "defendant_name": 1, "full_name": 1, "defendant_id": 1,
+                "defendant_phone": 1, "phone": 1, "county": 1,
+                "status": 1, "poa_number": 1, "case_number": 1,
+            },
+        ).limit(limit * 3)
+        async for doc in cursor:
+            phone = str(doc.get("defendant_phone") or doc.get("phone") or "").strip()
+            digits = "".join(ch for ch in phone if ch.isdigit())
+            if len(digits) < 10 or digits in seen:
+                continue
+            seen.add(digits)
+            name = str(doc.get("defendant_name") or doc.get("full_name") or "Defendant").strip()
+            out.append({
+                "phone": phone,
+                "label": name,
+                "subject_id": str(doc.get("defendant_id") or doc.get("_id") or ""),
+                "county": str(doc.get("county") or ""),
+                "status": str(doc.get("status") or "active"),
+            })
+        priority = {"forfeited": 0, "alert": 1, "monitoring": 2, "active": 3}
+        out.sort(key=lambda r: priority.get(str(r.get("status") or "").lower(), 9))
+        return out[:limit]
+
+    async def run_phone_batch(self, payload: Dict[str, Any], actor: str = "admin") -> Dict[str, Any]:
+        """Forward passive single/batch phone recon to osint-worker and audit without PII."""
+        timeout_s = min(OSINT_WORKER_TIMEOUT, 240.0)
+        async with httpx.AsyncClient(timeout=timeout_s) as client:
+            r = await client.post(
+                f"{OSINT_WORKER_URL}/v2/phone/batch",
+                headers=_worker_headers(),
+                json=payload,
+            )
+            if r.status_code >= 400:
+                detail = r.text[:300]
+                try:
+                    detail = r.json().get("detail", detail)
+                except Exception:
+                    pass
+                raise RuntimeError(f"Phone recon worker failed HTTP {r.status_code}: {detail}")
+            data = r.json()
+
+        summary = data.get("summary") or {}
+        await AuditService.log_event(
+            entity_type="osint_phone_recon",
+            entity_id="batch" if len(payload.get("items") or []) > 1 else "single",
+            action="osint_phone_recon_completed",
+            details={
+                "count": int(summary.get("total") or 0),
+                "high_burner_risk": int(summary.get("high_burner_risk") or 0),
+                "silent_social_hits": int(summary.get("silent_social_hits") or 0),
+                "run_ignorant": bool(payload.get("run_ignorant")),
+                "run_spiderfoot": bool(payload.get("run_spiderfoot")),
+            },
+            actor=actor,
+            actor_type="admin",
+            event_context="osint_intelligence",
+        )
+        return data
+
     # ── Scan Orchestration ────────────────────────────────────────────────────
 
     async def run_scan(self, req: OSINTScanRequest, actor: str = "admin") -> str:
@@ -263,10 +496,12 @@ class OSINTService:
             if usernames and "toutatis" not in engines_list:
                 engines_list.append("toutatis")
 
-        # Phone present → ensure Ignorant is in the plan (UI usually does this;
-        # cover API/automation callers that only pass engines=[maigret]).
-        if req.phone and str(req.phone).strip() and "ignorant" not in engines_list:
-            engines_list.append("ignorant")
+        # Phone present → ensure Ignorant + Phone Intel Suite are in the plan
+        if req.phone and str(req.phone).strip():
+            if "ignorant" not in engines_list:
+                engines_list.append("ignorant")
+            if "phone_intel" not in engines_list:
+                engines_list.append("phone_intel")
 
         # Email present → Holehe + h8mail. GHunt is opt-in until worker login exists
         # (UI auto-selects GHunt when creds_configured).
@@ -329,6 +564,11 @@ class OSINTService:
                 "second_opinion": req.second_opinion,
                 "top_sites": req.top_sites,
                 "derive_usernames": req.derive_usernames,
+                "cli_options": (
+                    req.cli_options.model_dump(exclude_none=True)
+                    if getattr(req, "cli_options", None) is not None
+                    else None
+                ),
             },
             "status": "running",
             "progress": progress,
@@ -402,6 +642,11 @@ class OSINTService:
                 "second_opinion": req.second_opinion,
                 "top_sites": getattr(req, "top_sites", None),
                 "derive_usernames": getattr(req, "derive_usernames", True),
+                "cli_options": (
+                    req.cli_options.model_dump(exclude_none=True)
+                    if getattr(req, "cli_options", None) is not None
+                    else None
+                ),
             }
             async with httpx.AsyncClient(timeout=OSINT_WORKER_TIMEOUT) as client:
                 r = await client.post(

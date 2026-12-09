@@ -27,6 +27,25 @@
   let _testPollTimer = null;
   let _exifPollTimer = null;
   let _uiBound = false;
+  let _pkgFilter = 'all';
+  let _lookupResults = [];
+  let _loadedSubject = null;
+  let _phoneMode = 'single';
+  let _phoneLastResults = null;
+  let _phoneMap = null;
+  let _phoneMapLayer = null;
+  let _ignorantPlatforms = new Set(['instagram', 'snapchat', 'amazon']);
+  let _cliOptions = {
+    maigret_site_timeout: 12,
+    maigret_all_sites: false,
+    tookie_webscrape: false,
+    tookie_threads: 10,
+    sherlock_timeout: 10,
+    sherlock_nsfw: false,
+    blackbird_nsfw: false,
+    holehe_all_modules: false,
+    spiderfoot_profile: 'passive',
+  };
 
   // ── Public API ─────────────────────────────────────────────────────
   window.SLOSINT = {
@@ -61,6 +80,27 @@
     applyPlaybook,
     pivotToScan,
     testEngineFromMatrix,
+    refreshHealth,
+    setPackageFilter,
+    setScanPreset,
+    setTopSites,
+    setCliOption,
+    toggleCliOption,
+    toggleSpiderfootProfile,
+    copyCliCommand,
+    selectAllReadyEngines,
+    autoSelectMatchingEngines,
+    clearScanForm,
+    loadSubjectFromLookup,
+    clearLoadedSubject,
+    setPhoneMode,
+    applyPhonePreset,
+    toggleIgnorantPlatform,
+    loadSkipPhoneBatch,
+    runPhoneSuite,
+    exportPhoneResultsCSV,
+    exportPhoneResultsJSON,
+    sendPhoneToTrape,
   };
 
   // ── Helpers ────────────────────────────────────────────────────────
@@ -145,6 +185,27 @@
     if (testEngineSel) {
       testEngineSel.addEventListener('change', () => onTestEngineChange());
     }
+    const testTargetInput = $('osintTestTargetInput');
+    if (testTargetInput) {
+      testTargetInput.addEventListener('input', _debounce(() => _updateSingleTestCliPreview(), 120));
+    }
+    const subjectSearch = $('osintSubjectSearch');
+    if (subjectSearch) {
+      subjectSearch.addEventListener('input', _debounce(() => _runSubjectLookup(subjectSearch.value), 250));
+      subjectSearch.addEventListener('focus', () => {
+        if ((subjectSearch.value || '').trim().length >= 2 && _lookupResults.length) {
+          const dd = $('osintSubjectSearchResults');
+          if (dd) dd.hidden = false;
+        }
+      });
+    }
+    document.addEventListener('click', (e) => {
+      const box = document.querySelector('.osint-quickload-box');
+      const dd = $('osintSubjectSearchResults');
+      if (dd && box && !box.contains(e.target)) {
+        dd.hidden = true;
+      }
+    });
     _bindImageDropzone({
       inputId: 'osintTestImageFile',
       dropzoneId: 'osintTestDropzone',
@@ -160,6 +221,23 @@
       dropzoneId: null,
       onFile: (file) => _setScanImageFile(file),
     });
+    const batchFileInput = $('osintPhoneBatchFile');
+    if (batchFileInput) {
+      batchFileInput.addEventListener('change', () => {
+        const f = batchFileInput.files && batchFileInput.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = String(reader.result || '').trim();
+          if ($('osintPhoneBatchInput') && text) {
+            $('osintPhoneBatchInput').value = text;
+            toast(`Loaded phone list from ${f.name}`, 'success');
+          }
+        };
+        reader.readAsText(f);
+        batchFileInput.value = '';
+      });
+    }
     document.addEventListener('paste', (e) => {
       const tab = $('tabOSINT');
       if (!tab || tab.offsetParent === null) return;
@@ -187,14 +265,130 @@
       }
     });
     onTestEngineChange();
+    _syncCliFlagButtons();
+    _updateLaunchCta();
     ['osintFullName', 'osintTopSites', 'osintDeepScan', 'osintSecondOpinion', 'osintDeriveUsernames'].forEach(id => {
       const el = $(id);
       if (el) {
-        el.addEventListener('input', _debounce(() => _updateCliPreview(), 150));
-        el.addEventListener('change', () => _updateCliPreview());
+        el.addEventListener('input', _debounce(() => { _syncCliFlagButtons(); _updateCliPreview(); }, 150));
+        el.addEventListener('change', () => { _syncCliFlagButtons(); _updateCliPreview(); });
       }
     });
     _updateCliPreview();
+  }
+
+  async function refreshHealth() {
+    toast('Refreshing OSINT worker engine status…', 'info');
+    await _checkToolStatus();
+    toast('Worker status updated', 'success');
+  }
+
+  // ── Quick-Load Skip / Active Bond Search ───────────────────────────
+  async function _runSubjectLookup(rawQuery) {
+    const q = (rawQuery || '').trim();
+    const dd = $('osintSubjectSearchResults');
+    if (!dd) return;
+    if (q.length < 2) {
+      _lookupResults = [];
+      dd.hidden = true;
+      dd.innerHTML = '';
+      return;
+    }
+    dd.hidden = false;
+    dd.innerHTML = `<div style="padding:10px;font-size:0.74rem;color:var(--osint-muted);display:flex;align-items:center;gap:8px"><span class="osint-spinner" aria-hidden="true"></span> Searching active bonds &amp; subjects…</div>`;
+    try {
+      const r = await fetch(`${API}/api/osint/subject-lookup?q=${encodeURIComponent(q)}&limit=8`, {
+        headers: headers(),
+        credentials: 'same-origin',
+      });
+      if (!r.ok) {
+        dd.innerHTML = `<div style="padding:10px;font-size:0.72rem;color:var(--osint-danger)">Lookup unavailable (HTTP ${r.status})</div>`;
+        return;
+      }
+      const data = await r.json();
+      _lookupResults = data.results || [];
+      if (!_lookupResults.length) {
+        dd.innerHTML = `<div style="padding:10px;font-size:0.72rem;color:var(--osint-muted)">No matching skips, bonds, or indemnitors found for "${_esc(q)}".</div>`;
+        return;
+      }
+      dd.innerHTML = _lookupResults.map((item, idx) => {
+        const st = String(item.status || item.source || '').toLowerCase();
+        const clues = [];
+        if (item.phone) clues.push('📞 Phone');
+        if (item.email) clues.push('✉️ Email');
+        if (item.usernames?.length) clues.push(`👤 ${item.usernames.length} Handle`);
+        if (item.license_plate) clues.push('🚗 Plate');
+        return `<button type="button" class="osint-ql-item" onclick="SLOSINT.loadSubjectFromLookup(${idx})">
+          <div class="osint-ql-item-top">
+            <span class="osint-ql-name">${_esc(item.full_name)}</span>
+            <span class="osint-ql-status ${_esc(st)}">${_esc(item.status || item.source)}</span>
+          </div>
+          <div class="osint-ql-meta">
+            ${item.county ? `<span>📍 ${_esc(item.county)}</span>` : ''}
+            ${item.case_number ? `<span>#${_esc(item.case_number)}</span>` : ''}
+            ${clues.length ? `<span>${clues.join(' · ')}</span>` : '<span>Name-only lookup</span>'}
+          </div>
+        </button>`;
+      }).join('');
+    } catch (e) {
+      dd.innerHTML = `<div style="padding:10px;font-size:0.72rem;color:var(--osint-danger)">Search error: ${_esc(e.message)}</div>`;
+    }
+  }
+
+  function loadSubjectFromLookup(idx) {
+    const item = _lookupResults[idx];
+    if (!item) return;
+    _loadedSubject = item;
+    if ($('osintSubjectType')) $('osintSubjectType').value = item.subject_type || 'defendant';
+    if ($('osintSubjectId')) $('osintSubjectId').value = item.subject_id || '';
+    if ($('osintFullName')) $('osintFullName').value = item.full_name || '';
+    if ($('osintPhone')) $('osintPhone').value = item.phone || '';
+    if ($('osintEmail')) $('osintEmail').value = item.email || '';
+    if ($('osintUsernames')) $('osintUsernames').value = (item.usernames || []).join(', ');
+    if ($('osintPlate')) $('osintPlate').value = item.license_plate || '';
+
+    // Pre-fill Trape Lure & Phone Intel Suite too for instant skip-trace handoff
+    if ($('trapeSubjectId')) $('trapeSubjectId').value = item.full_name || item.subject_id || '';
+    if ($('trapeSubjectType')) $('trapeSubjectType').value = item.subject_type || 'defendant';
+    if ($('trapeSubjectPhone') && item.phone) $('trapeSubjectPhone').value = item.phone;
+    if ($('osintPhoneSingleInput') && item.phone) $('osintPhoneSingleInput').value = item.phone;
+    if ($('osintPhoneSingleLabel')) $('osintPhoneSingleLabel').value = item.full_name || '';
+
+    const dd = $('osintSubjectSearchResults');
+    if (dd) dd.hidden = true;
+    const inp = $('osintSubjectSearch');
+    if (inp) inp.value = '';
+
+    const badge = $('osintLoadedSubjectBadge');
+    if (badge) {
+      badge.hidden = false;
+      badge.innerHTML = `<span>🎯 Loaded: <strong>${_esc(item.full_name)}</strong>${item.county ? ' · ' + _esc(item.county) : ''}</span>
+        <button type="button" aria-label="Clear loaded subject" onclick="SLOSINT.clearLoadedSubject()">✕</button>`;
+    }
+
+    autoSelectMatchingEngines();
+    onTestEngineChange();
+    toast(`Loaded ${item.full_name} into Skip-Trace Studio & Trape Lure`, 'success');
+  }
+
+  function clearLoadedSubject() {
+    _loadedSubject = null;
+    const badge = $('osintLoadedSubjectBadge');
+    if (badge) { badge.hidden = true; badge.innerHTML = ''; }
+  }
+
+  function clearScanForm() {
+    clearLoadedSubject();
+    ['osintSubjectId', 'osintFullName', 'osintUsernames', 'osintEmail', 'osintPhone', 'osintPlate', 'osintImageUrl', 'osintNotes'].forEach(id => {
+      const el = $(id);
+      if (el) el.value = '';
+    });
+    clearScanImage();
+    _selectedEngines = new Set(['maigret']);
+    _updateEngineChips();
+    _updateCliPreview();
+    document.querySelectorAll('.osint-mission-card').forEach(b => b.classList.remove('active'));
+    toast('Cleared scan inputs', 'info');
   }
 
   function _debounce(fn, ms) {
@@ -243,7 +437,7 @@
     const authOk = _toolStatus.worker_auth_ok === true;
     const ready = _toolStatus.ready_for_scans === true;
     const trape = _toolStatus.trape || {};
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     const live = engines.filter(id => _engineAvailable(_toolStatus[id]));
     const pending = [];
     if ((_toolStatus.toutatis || {}).package_installed && !_engineAvailable(_toolStatus.toutatis)) {
@@ -291,7 +485,7 @@
     const container = $('osintEnginePills');
     if (!container || !_toolStatus) return;
 
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     container.innerHTML = engines.map(eng => {
       const info = _toolStatus[eng] || {};
       const available = _engineAvailable(info);
@@ -301,7 +495,9 @@
       const version = info.version ? ` v${info.version}` : '';
       const note = info.note ? ` — ${info.note}` : '';
       const sess = needsSession ? (eng === 'ghunt' ? ' — needs ghunt login' : ' — needs INSTAGRAM_SESSION_ID') : '';
-      const label = eng === 'tookie' ? '🚀 Tookie-OSINT' : eng.charAt(0).toUpperCase() + eng.slice(1);
+      const label = eng === 'tookie'
+        ? '🚀 Tookie-OSINT'
+        : (eng === 'phone_intel' ? '📞 Phone Intel' : eng.charAt(0).toUpperCase() + eng.slice(1));
       return `<span class="osint-engine-pill ${cls}" title="${eng}${version}${info.error ? ' — ' + info.error : ''}${note}${sess}">
         <span class="dot"></span>${label}${version}
       </span>`;
@@ -311,9 +507,23 @@
     const queueEl = $('osintQueueInfo');
     if (queueEl && _toolStatus.queue) {
       const q = _toolStatus.queue;
-      queueEl.textContent = `${q.running || 0} running · ${q.total_scans || 0} total`;
+      queueEl.textContent = `${q.running || 0} running · ${q.total_scans || 0} scans`;
     }
 
+    const badgeEl = $('osintEngineCountBadge');
+    if (badgeEl) {
+      const liveCnt = engines.filter(id => _engineAvailable(_toolStatus[id])).length;
+      badgeEl.textContent = `${liveCnt}/${engines.length}`;
+    }
+
+    _renderEngineMatrix();
+  }
+
+  function setPackageFilter(cat) {
+    _pkgFilter = cat || 'all';
+    document.querySelectorAll('.osint-pkg-filter-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.cat === _pkgFilter);
+    });
     _renderEngineMatrix();
   }
 
@@ -322,56 +532,73 @@
     if (!matrixEl || !_toolStatus) return;
 
     const engineMeta = [
-      { id: 'tookie', name: '🚀 Tookie-OSINT V4', rank: '#1 Top Rank', desc: 'High-performance username discovery engine optimized for Python 3.12 (80%+ discovery rate across 300+ platforms)' },
-      { id: 'sherlock', name: '🔎 Sherlock', rank: '#2 Rank', desc: 'Cross-checks username availability & account registration across major social networks' },
-      { id: 'maigret', name: '🕵️ Maigret', rank: 'Core Engine', desc: 'Deep recursive search across 800+ sites with parsing & ID extraction' },
-      { id: 'blackbird', name: '🐦 Blackbird', rank: 'Email/User', desc: 'WhatsMyName data-based fast username & email footprinting engine' },
-      { id: 'spiderfoot', name: '🕷️ SpiderFoot', rank: 'OSINT Suite', desc: 'Multi-source entity correlation & OSINT footprinting' },
-      { id: 'ignorant', name: '📱 Ignorant', rank: 'Phone Check', desc: 'Passive phone registration checks on Instagram, Snapchat, Amazon (no target SMS)' },
-      { id: 'holehe', name: '✉️ Holehe', rank: 'Email Check', desc: 'Passive email registration across 120+ sites including Instagram (no target email)' },
-      { id: 'ghunt', name: '🔎 GHunt', rank: 'Google Account', desc: 'Gmail/Google email → GAIA id, Maps reviews, photos, linked services. Needs ghunt login on the worker. Not a phone ping.' },
-      { id: 'h8mail', name: '🕳️ h8mail', rank: 'Breach Hunt', desc: 'Email → breach/dump sources. Optional local files + Hunter.io key. Does not email the target.' },
-      { id: 'hibf', name: '🚘 HIBF', rank: 'Plate Audit', desc: 'Public Flock LE search audit logs via Have I Been Flocked (FOIA data — not a live camera hit)' },
-      { id: 'toutatis', name: '📸 Toutatis', rank: 'IG Enrichment', desc: 'Instagram handle → recovers public & obfuscated email, phone number & WhatsApp links' },
-      { id: 'instaloader', name: '🖼️ Instaloader', rank: 'IG Media', desc: 'Extracts Instagram bio text, HD avatars, external profile links & follower counts' },
-      { id: 'exiftool', name: '🔍 ExifTool', rank: 'EXIF / GPS', desc: 'Extracts camera fingerprints, timestamp, and GPS coordinates from evidence photos' },
-      { id: 'trape', name: '🎯 Trape Lure', rank: 'Skip-Trace', desc: 'Native dashboard /track/{session} lure captures IP/UA then redirects to the court/portal page' },
+      { id: 'tookie', cat: 'username', needs: 'Username / Handle', name: '🚀 Tookie-OSINT V4', rank: '#1 Top Rank', desc: 'High-speed username discovery across 300+ platforms with optional -W deep web scrape.' },
+      { id: 'sherlock', cat: 'username', needs: 'Username / Handle', name: '🔎 Sherlock', rank: '#2 Rank', desc: 'Cross-checks username registrations across 400+ major social & forum networks.' },
+      { id: 'maigret', cat: 'username', needs: 'Username / Handle', name: '🕵️ Maigret', rank: 'Core Engine', desc: 'Deep profile search across up to 1,500+ sites with bio parsing & linked ID extraction.' },
+      { id: 'blackbird', cat: 'username', needs: 'Username or Email', name: '🐦 Blackbird', rank: 'Email/User', desc: 'WhatsMyName rapid username & email footprinting with zero-noise filtering.' },
+      { id: 'spiderfoot', cat: 'phone', needs: 'Email / Phone / Name', name: '🕷️ SpiderFoot', rank: 'OSINT Suite', desc: 'Multi-source entity graph linking emails, phones, names, domains, and profiles.' },
+      { id: 'ignorant', cat: 'phone', needs: 'Phone Number', name: '📱 Ignorant', rank: 'Phone Check', desc: 'Silent phone check on Instagram, Snapchat & Amazon (never texts the subject).' },
+      { id: 'phone_intel', cat: 'phone', needs: 'Phone Number', name: '📞 Phone Intel Suite', rank: 'All-in-One', desc: 'Unified PhoneInfoga + PhoneIntel + SearchPhone + phonsint: carrier, VoIP/burner risk, 5-category dorks, Reddit/GitHub/HudsonRock/Tellows & OSM region map.' },
+      { id: 'holehe', cat: 'email', needs: 'Email Address', name: '✉️ Holehe', rank: 'Email Check', desc: 'Silent email registration check across 120+ websites & apps (never emails the subject).' },
+      { id: 'ghunt', cat: 'email', needs: 'Gmail / Google Email', name: '🔎 GHunt', rank: 'Google Account', desc: 'Gmail → Google Maps reviews, GAIA ID, photos & linked Google services.' },
+      { id: 'h8mail', cat: 'email', needs: 'Email Address', name: '🕳️ h8mail', rank: 'Breach Hunt', desc: 'Checks email against breach/dump sources & Hunter.io (passwords never logged).' },
+      { id: 'hibf', cat: 'plate', needs: 'License Plate', name: '🚘 HIBF', rank: 'Plate Audit', desc: 'Queries public Flock law-enforcement search audit logs (Have I Been Flocked).' },
+      { id: 'toutatis', cat: 'username', needs: 'Instagram Handle', name: '📸 Toutatis', rank: 'IG Enrichment', desc: 'Extracts public & obfuscated email, phone number & WhatsApp links from Instagram.' },
+      { id: 'instaloader', cat: 'username', needs: 'Instagram Handle', name: '🖼️ Instaloader', rank: 'IG Media', desc: 'Pulls Instagram bio text, HD profile avatar, external links & follower metrics.' },
+      { id: 'exiftool', cat: 'media', needs: 'Photo Upload or URL', name: '🔍 ExifTool', rank: 'EXIF / GPS', desc: 'Extracts GPS coordinates, street address, camera model & timestamps from photos.' },
+      { id: 'trape', cat: 'media', needs: 'Phone or Link', name: '📍 Trape Lure', rank: 'Skip-Trace', desc: 'Generates tracked court/portal redirect links to capture IP, device & location.' },
     ];
 
-    matrixEl.innerHTML = engineMeta.map(item => {
+    const filtered = _pkgFilter === 'all'
+      ? engineMeta
+      : engineMeta.filter(m => m.cat === _pkgFilter || (m.id === 'blackbird' && _pkgFilter === 'email'));
+
+    matrixEl.innerHTML = filtered.map(item => {
       const info = _toolStatus[item.id] || {};
       const avail = _engineAvailable(info);
       const needsCfg = (item.id === 'toutatis' && info.session_configured === false && info.package_installed)
         || (item.id === 'ghunt' && info.creds_configured === false && info.package_installed);
       const isTop = item.id === 'tookie';
       const badgeCls = isTop && avail ? 'top-rank' : (avail ? 'ready' : (needsCfg ? 'needs-config' : 'offline'));
-      const badgeText = isTop && avail ? '🚀 Rank #1 (Top)' : (avail ? 'ACTIVE' : (needsCfg ? (item.id === 'ghunt' ? 'NEEDS LOGIN' : 'NEEDS COOKIE') : (_toolStatus.worker_auth_ok === false ? 'NOT AUTHENTICATED' : 'UNAVAILABLE')));
+      const badgeText = isTop && avail ? '🚀 Top Pick' : (avail ? 'READY' : (needsCfg ? (item.id === 'ghunt' ? 'NEEDS LOGIN' : 'NEEDS COOKIE') : (_toolStatus.worker_auth_ok === false ? 'NO AUTH' : 'OFFLINE')));
       const pathText = item.id === 'trape'
         ? (info.server_url || 'https://leads.shamrockbailbonds.biz') + '/track/{session}'
         : (info.path || (needsCfg ? (item.id === 'ghunt' ? 'Installed — run ghunt login on worker' : 'Installed — set INSTAGRAM_SESSION_ID') : (_toolStatus.worker_auth_ok === false ? 'Worker not authenticated' : 'Not installed')));
 
       const ghuntLogin = (item.id === 'ghunt' && needsCfg) ? `
-        <div class="ghunt-login" style="margin-top:12px;padding:12px;border:1px dashed rgba(245,158,11,0.45);border-radius:8px;background:rgba(245,158,11,0.06)">
-          <div style="font-size:12px;font-weight:700;color:#fcd34d;margin-bottom:8px">GHunt worker login (one-time)</div>
-          <ol style="margin:0 0 10px 18px;padding:0;font-size:12px;color:var(--muted,#94a3b8);line-height:1.55">
+        <div class="ghunt-login" style="margin-top:8px;padding:10px;border:1px dashed rgba(245,158,11,0.45);border-radius:8px;background:rgba(245,158,11,0.06)">
+          <div style="font-size:12px;font-weight:700;color:#fcd34d;margin-bottom:6px">GHunt worker login (one-time)</div>
+          <ol style="margin:0 0 8px 18px;padding:0;font-size:11px;color:var(--muted,#94a3b8);line-height:1.5">
             <li>Chrome → <code>chrome://extensions</code> → Developer mode → <strong>Load unpacked</strong> → folder <code>tools/ghunt-companion</code> in this repo (Chrome Web Store listing is gone).</li>
             <li>Sign into a <strong>dedicated research Google account</strong> in that Chrome profile.</li>
             <li>Click the Companion icon → <strong>Synchronize to GHunt</strong> → finish Google sign-in → <strong>Copy blob</strong> (Method 2).</li>
             <li>Paste the blob below and save. Do not paste it into Slack.</li>
           </ol>
           <textarea id="ghuntCompanionBlob" rows="3" placeholder="Paste Companion Method 2 blob here…" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;padding:8px;border-radius:6px;border:1px solid var(--border,#334155);background:var(--panel,#0f172a);color:var(--text,#e2e8f0)"></textarea>
-          <button type="button" class="osint-btn" style="margin-top:8px" onclick="SLOSINT.saveGhuntLogin()">Save GHunt session</button>
-          <div id="ghuntLoginStatus" style="font-size:12px;margin-top:6px;color:var(--muted)"></div>
+          <button type="button" class="osint-btn matrix-run-btn" style="margin-top:8px" onclick="SLOSINT.saveGhuntLogin()">Save GHunt session</button>
+          <div id="ghuntLoginStatus" style="font-size:11px;margin-top:6px;color:var(--muted)"></div>
         </div>` : '';
+
+      const actionBtn = item.id === 'trape'
+        ? `<button type="button" class="matrix-run-btn" onclick="SLOSINT.switchSubtab('trape')">📍 Open Lure Studio</button>`
+        : (item.id === 'phone_intel'
+          ? `<button type="button" class="matrix-run-btn" onclick="SLOSINT.switchSubtab('phone')">📞 Open Phone Suite</button>`
+          : `<button type="button" class="matrix-run-btn" ${avail ? '' : 'disabled'} onclick="SLOSINT.testEngineFromMatrix('${item.id}')">▶ Run Tool</button>`);
 
       return `<div class="osint-matrix-card ${isTop ? 'ranked-top' : ''}">
         <div class="matrix-header">
           <div class="matrix-title">${item.name}</div>
           <span class="matrix-badge ${badgeCls}">${badgeText}</span>
         </div>
+        <div class="matrix-needs-row">
+          <span class="matrix-needs-pill">Needs: ${_esc(item.needs)}</span>
+        </div>
         <div class="matrix-desc">${item.desc}</div>
-        <div class="matrix-path">Path: ${_esc(pathText)} ${info.version ? '· ' + _esc(info.version) : ''}</div>
         ${ghuntLogin}
+        <div class="matrix-card-footer">
+          <span class="matrix-path" title="${_esc(pathText)}" style="max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_esc(info.version || (avail ? 'online' : 'offline'))}</span>
+          ${actionBtn}
+        </div>
       </div>`;
     }).join('');
   }
@@ -420,6 +647,17 @@
     _updateCliPreview();
   }
 
+  function _spotlightFields(fieldIds) {
+    document.querySelectorAll('.osint-field.field-spotlight').forEach(el => el.classList.remove('field-spotlight'));
+    (fieldIds || []).forEach(id => {
+      const el = $(id);
+      if (el) el.classList.add('field-spotlight');
+    });
+    setTimeout(() => {
+      document.querySelectorAll('.osint-field.field-spotlight').forEach(el => el.classList.remove('field-spotlight'));
+    }, 3500);
+  }
+
   function applyPlaybook(mode) {
     const phone = ($('osintPhone')?.value || '').trim();
     const email = ($('osintEmail')?.value || '').trim();
@@ -428,6 +666,10 @@
     const users = ($('osintUsernames')?.value || '').trim();
     const name = ($('osintFullName')?.value || '').trim();
 
+    document.querySelectorAll('.osint-mission-card').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mission === mode);
+    });
+
     if (mode === 'full') {
       _selectedEngines.clear();
       if (users || name) ['maigret', 'tookie', 'sherlock', 'blackbird'].forEach(e => _selectedEngines.add(e));
@@ -435,32 +677,193 @@
         ['holehe', 'h8mail', 'blackbird'].forEach(e => _selectedEngines.add(e));
         if (_engineAvailable(_toolStatus?.ghunt)) _selectedEngines.add('ghunt');
       }
-      if (phone && phone.replace(/\D/g, '').length >= 10) ['ignorant', 'spiderfoot'].forEach(e => _selectedEngines.add(e));
+      if (phone && phone.replace(/\D/g, '').length >= 10) ['ignorant', 'phone_intel', 'spiderfoot'].forEach(e => _selectedEngines.add(e));
       if (plate) _selectedEngines.add('hibf');
       if (img || _scanImageFile) _selectedEngines.add('exiftool');
       if (!_selectedEngines.size) _selectedEngines.add('maigret');
-      toast('Armed Full Skip-Trace engines for filled identifiers', 'success');
+      toast('Armed Full Skip-Trace packages for your entered clues', 'success');
     } else if (mode === 'alias') {
       _selectedEngines = new Set(['maigret', 'tookie', 'sherlock', 'blackbird', 'instaloader']);
       if (_engineAvailable(_toolStatus?.toutatis)) _selectedEngines.add('toutatis');
-      toast('Armed Alias / Handle Hunt engines', 'success');
+      _spotlightFields(['osintUsernamesField']);
+      $('osintUsernames')?.focus();
+      toast('Armed Social & Alias Hunt (300+ sites + IG)', 'success');
     } else if (mode === 'email') {
       _selectedEngines = new Set(['holehe', 'h8mail', 'blackbird']);
       if (_engineAvailable(_toolStatus?.ghunt)) _selectedEngines.add('ghunt');
-      toast('Armed Email → Maps & Breaches engines', 'success');
+      _spotlightFields(['osintEmailField']);
+      $('osintEmail')?.focus();
+      toast('Armed Email → Maps, Logins & Breaches', 'success');
     } else if (mode === 'phone') {
-      _selectedEngines = new Set(['ignorant', 'spiderfoot']);
-      toast('Armed Phone Pivot engines', 'success');
+      _selectedEngines = new Set(['ignorant', 'phone_intel', 'spiderfoot']);
+      _spotlightFields(['osintPhoneField']);
+      $('osintPhone')?.focus();
+      toast('Armed Silent Phone Pivot (Phone Intel + Ignorant + SpiderFoot)', 'success');
     } else if (mode === 'plate') {
       _selectedEngines = new Set(['hibf']);
+      _spotlightFields(['osintPlateField']);
+      $('osintPlate')?.focus();
       toast('Armed HIBF Flock Plate Audit', 'success');
     } else if (mode === 'photo') {
       _selectedEngines = new Set(['exiftool']);
-      toast('Armed ExifTool GPS & Metadata Extractor — upload a photo or paste an image URL', 'success');
+      _spotlightFields(['osintImageUrlField']);
+      toast('Armed Photo EXIF & GPS Extractor — upload a photo or paste URL', 'success');
       $('osintImageUrlField')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     _updateEngineChips();
     _updateCliPreview();
+  }
+
+  function autoSelectMatchingEngines() {
+    applyPlaybook('full');
+  }
+
+  function selectAllReadyEngines() {
+    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const ready = engines.filter(e => !_toolStatus || _engineAvailable(_toolStatus[e]));
+    _selectedEngines = new Set(ready.length ? ready : ['maigret']);
+    _updateEngineChips();
+    _updateCliPreview();
+    toast(`Selected ${ _selectedEngines.size } ready packages`, 'success');
+  }
+
+  function setScanPreset(preset) {
+    document.querySelectorAll('.osint-depth-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.preset === preset);
+    });
+    const deepEl = $('osintDeepScan');
+    const secEl = $('osintSecondOpinion');
+    const topEl = $('osintTopSites');
+
+    if (preset === 'fast') {
+      if (deepEl) deepEl.checked = false;
+      if (secEl) secEl.checked = false;
+      if (topEl) topEl.value = '80';
+      _cliOptions.maigret_all_sites = false;
+      _cliOptions.maigret_site_timeout = 12;
+      _cliOptions.tookie_webscrape = false;
+      _cliOptions.tookie_threads = 10;
+      _cliOptions.sherlock_timeout = 10;
+      _cliOptions.holehe_all_modules = false;
+      _cliOptions.spiderfoot_profile = 'passive';
+    } else if (preset === 'standard') {
+      if (deepEl) deepEl.checked = false;
+      if (secEl) secEl.checked = false;
+      if (topEl) topEl.value = '250';
+      _cliOptions.maigret_all_sites = false;
+      _cliOptions.maigret_site_timeout = 12;
+      _cliOptions.tookie_webscrape = false;
+      _cliOptions.tookie_threads = 15;
+      _cliOptions.sherlock_timeout = 15;
+      _cliOptions.holehe_all_modules = false;
+      _cliOptions.spiderfoot_profile = 'passive';
+    } else if (preset === 'deep') {
+      if (deepEl) deepEl.checked = true;
+      if (secEl) secEl.checked = true;
+      if (topEl) topEl.value = '800';
+      _cliOptions.maigret_all_sites = false;
+      _cliOptions.maigret_site_timeout = 20;
+      _cliOptions.tookie_webscrape = true;
+      _cliOptions.tookie_threads = 15;
+      _cliOptions.sherlock_timeout = 15;
+      _cliOptions.holehe_all_modules = true;
+      _cliOptions.spiderfoot_profile = 'deep';
+    }
+    _syncCliFlagButtons();
+    _updateCliPreview();
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function setTopSites(val) {
+    const topEl = $('osintTopSites');
+    if (val === 'all') {
+      _cliOptions.maigret_all_sites = true;
+      if (topEl) topEl.value = '';
+    } else {
+      _cliOptions.maigret_all_sites = false;
+      if (topEl) topEl.value = String(val || '');
+    }
+    _syncCliFlagButtons();
+    _updateCliPreview();
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function setCliOption(key, val) {
+    _cliOptions[key] = val;
+    _syncCliFlagButtons();
+    _updateCliPreview();
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function toggleCliOption(key) {
+    _cliOptions[key] = !_cliOptions[key];
+    _syncCliFlagButtons();
+    _updateCliPreview();
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function toggleSpiderfootProfile() {
+    _cliOptions.spiderfoot_profile = _cliOptions.spiderfoot_profile === 'deep' ? 'passive' : 'deep';
+    _syncCliFlagButtons();
+    _updateCliPreview();
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function _syncCliFlagButtons() {
+    const topVal = _cliOptions.maigret_all_sites ? 'all' : ($('osintTopSites')?.value || '');
+    document.querySelectorAll('[data-cli-group="top_sites"] .osint-flag-pill').forEach(b => {
+      b.classList.toggle('active', b.dataset.val === topVal);
+    });
+    document.querySelectorAll('[data-cli-group="maigret_site_timeout"] .osint-flag-pill').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.val) === Number(_cliOptions.maigret_site_timeout));
+    });
+    document.querySelectorAll('[data-cli-group="tookie_threads"] .osint-flag-pill[data-val]').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.val) === Number(_cliOptions.tookie_threads));
+    });
+    document.querySelectorAll('[data-cli-group="sherlock_timeout"] .osint-flag-pill[data-val]').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.val) === Number(_cliOptions.sherlock_timeout));
+    });
+    $('osintFlagTookieW')?.classList.toggle('active', !!_cliOptions.tookie_webscrape);
+    $('osintFlagSherlockNsfw')?.classList.toggle('active', !!_cliOptions.sherlock_nsfw);
+    $('osintFlagBlackbirdNsfw')?.classList.toggle('active', !!_cliOptions.blackbird_nsfw);
+    $('osintFlagHoleheAll')?.classList.toggle('active', !!_cliOptions.holehe_all_modules);
+    $('osintFlagSfDeep')?.classList.toggle('active', _cliOptions.spiderfoot_profile === 'deep');
+  }
+
+  function _buildCliOptionsPayload() {
+    return {
+      maigret_site_timeout: _cliOptions.maigret_site_timeout,
+      maigret_all_sites: !!_cliOptions.maigret_all_sites,
+      tookie_webscrape: !!_cliOptions.tookie_webscrape,
+      tookie_threads: _cliOptions.tookie_threads,
+      sherlock_timeout: _cliOptions.sherlock_timeout,
+      sherlock_nsfw: !!_cliOptions.sherlock_nsfw,
+      blackbird_nsfw: !!_cliOptions.blackbird_nsfw,
+      holehe_all_modules: !!_cliOptions.holehe_all_modules,
+      spiderfoot_profile: _cliOptions.spiderfoot_profile || 'passive',
+      ignorant_platforms: Array.from(_ignorantPlatforms),
+    };
+  }
+
+  function copyCliCommand(elId) {
+    const text = ($(elId)?.textContent || '').trim();
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(
+      () => toast('Copied terminal command to clipboard', 'success'),
+      () => toast('Could not access clipboard', 'error')
+    );
+  }
+
+  function _updateLaunchCta() {
+    const btn = $('osintScanBtn');
+    if (!btn || btn.classList.contains('running')) return;
+    const n = _selectedEngines.size || 1;
+    btn.textContent = `🔍 Launch Skip-Trace · ${n} ${n === 1 ? 'Package' : 'Packages'}`;
   }
 
   function pivotToScan(kind, value) {
@@ -496,7 +899,24 @@
     if (sel) {
       sel.value = engine;
       onTestEngineChange();
-      sel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Auto-prefill clue from Skip-Trace Studio if target box is empty
+      const targetEl = $('osintTestTargetInput');
+      if (targetEl && !targetEl.value.trim()) {
+        const prefillMap = {
+          ignorant: $('osintPhone')?.value,
+          phone_intel: $('osintPhone')?.value,
+          holehe: $('osintEmail')?.value,
+          ghunt: $('osintEmail')?.value,
+          h8mail: $('osintEmail')?.value,
+          hibf: $('osintPlate')?.value,
+          exiftool: $('osintImageUrl')?.value,
+          spiderfoot: $('osintEmail')?.value || $('osintPhone')?.value || $('osintFullName')?.value,
+        };
+        const candidate = (prefillMap[engine] || ($('osintUsernames')?.value || '').split(',')[0] || '').trim();
+        if (candidate) targetEl.value = candidate;
+      }
+      _updateSingleTestCliPreview();
+      ($('osintQuickRunnerCard') || sel).scrollIntoView({ behavior: 'smooth', block: 'center' });
       if (engine === 'exiftool') {
         $('osintTestImageFile')?.focus();
       } else {
@@ -583,6 +1003,7 @@
       _testImageThumbUrl = URL.createObjectURL(file);
     }
     _renderUploadPreview('osintTestFilePreview', _testImageFile, _testImageThumbUrl, 'clearTestImage');
+    _updateSingleTestCliPreview();
   }
 
   function clearTestImage() {
@@ -591,6 +1012,7 @@
     const input = $('osintTestImageFile');
     if (input) input.value = '';
     _renderUploadPreview('osintTestFilePreview', null, null, 'clearTestImage');
+    _updateSingleTestCliPreview();
   }
 
   function _setExifImageFile(file) {
@@ -644,26 +1066,162 @@
     const label = $('osintTestTargetLabel');
     const input = $('osintTestTargetInput');
     const uploadWrap = $('osintTestImageUploadWrap');
+    const helpEl = $('osintTestEngineHelp');
+    const runBtn = $('osintTestRunBtn');
     const isExif = engine === 'exiftool';
 
     if (uploadWrap) uploadWrap.hidden = !isExif;
 
-    const hints = {
-      exiftool: ['Image URL (Optional if Image Uploaded Below)', 'https://.../photo.jpg (or upload image below)'],
-      ignorant: ['Target Phone Number', 'e.g. +12395550100'],
-      holehe: ['Target Email Address', 'e.g. subject@email.com'],
-      ghunt: ['Target Google Email Address', 'e.g. subject@gmail.com'],
-      h8mail: ['Target Email Address', 'e.g. subject@email.com'],
-      hibf: ['Target License Plate', 'e.g. ABC1234'],
-      toutatis: ['Instagram Username / Handle', 'e.g. jsmith239'],
-      instaloader: ['Instagram Username / Handle', 'e.g. jsmith239'],
+    const meta = {
+      tookie: ['Username / Handle', 'e.g. jsmith239', '🚀 Tookie-OSINT V4 sweeps 300+ social sites for a username. Toggle -W below for deeper web scraping.'],
+      sherlock: ['Username / Handle', 'e.g. jsmith239', '🔎 Sherlock cross-checks a username across 400+ platforms. Adjust timeout or include NSFW sites below.'],
+      maigret: ['Username / Handle', 'e.g. jsmith239', '🕵️ Maigret runs deep profile searches & bio parsing across up to 1,500+ sites. Pick site coverage below.'],
+      blackbird: ['Username or Email', 'e.g. jsmith239 or subject@email.com', '🐦 Blackbird checks WhatsMyName sources using either a username or email address.'],
+      spiderfoot: ['Email, Phone, Name, or Handle', 'e.g. subject@email.com or +12395550100', '🕷️ SpiderFoot builds a multi-source entity graph linking accounts, emails, phones & names.'],
+      ignorant: ['Target Phone Number', 'e.g. +12395550100', '📱 Ignorant checks Instagram, Snapchat & Amazon phone registrations silently — never texts the subject.'],
+      phone_intel: ['Target Phone Number', 'e.g. +12395550100', '📞 Unified Phone Intel Suite checks carrier, VoIP/burner risk, Reddit/GitHub/Hudson Rock/Tellows, area-code region & 5-category dorks.'],
+      holehe: ['Target Email Address', 'e.g. subject@email.com', '✉️ Holehe checks where an email is registered (35 fast sites or all 120+ sites) — never emails the subject.'],
+      ghunt: ['Target Google / Gmail Address', 'e.g. subject@gmail.com', '🔎 GHunt checks Google Maps reviews, GAIA ID & linked Google services for a Gmail address.'],
+      h8mail: ['Target Email Address', 'e.g. subject@email.com', '🕳️ h8mail checks data breach & dump sources for an email address (passwords are never logged).'],
+      hibf: ['Target License Plate', 'e.g. ABC1234', '🚘 HIBF queries Have I Been Flocked public law-enforcement search audit logs for a plate.'],
+      toutatis: ['Instagram Username / Handle', 'e.g. jsmith239', '📸 Toutatis extracts public & obfuscated email, phone, and WhatsApp links from an Instagram handle.'],
+      instaloader: ['Instagram Username / Handle', 'e.g. jsmith239', '🖼️ Instaloader pulls Instagram bio text, HD profile avatar, external links & follower counts.'],
+      exiftool: ['Image URL (Optional if Image Uploaded Below)', 'https://.../photo.jpg (or upload image below)', '🔍 ExifTool extracts hidden GPS coordinates, street address, camera model, software & timestamps from any photo.'],
     };
-    const [lblText, placeholder] = hints[engine] || [
-      'Test Input Target (Username / Phone / Email / URL)',
+    const [lblText, placeholder, helpText] = meta[engine] || [
+      'Target Clue (Username / Phone / Email / URL)',
       'e.g. jsmith239 or +12395550100',
+      'Select any package, enter your clue, and click Run.',
     ];
     if (label) label.textContent = lblText;
     if (input) input.placeholder = placeholder;
+    if (helpEl) helpEl.textContent = helpText;
+    if (runBtn && !runBtn.disabled) {
+      const cleanName = engine === 'tookie' ? 'Tookie-OSINT' : engine.charAt(0).toUpperCase() + engine.slice(1);
+      runBtn.textContent = `⚡ Run ${cleanName} Now`;
+    }
+    _renderSingleTestCliOptions();
+    _updateSingleTestCliPreview();
+  }
+
+  function _renderSingleTestCliOptions() {
+    const wrap = $('osintTestCliOptions');
+    if (!wrap) return;
+    const engine = $('osintTestEngineSelect')?.value || 'tookie';
+    const topVal = _cliOptions.maigret_all_sites ? 'all' : ($('osintTopSites')?.value || '80');
+
+    if (engine === 'maigret') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>Maigret CLI Options</strong><code>--top-sites / --all-sites / --timeout</code></div>
+        <div class="osint-pill-row">
+          ${[['80', '80 Fast'], ['250', '250 Std'], ['500', '500 Ext'], ['800', '800 Deep'], ['all', 'All Sites']].map(([v, lbl]) =>
+            `<button type="button" class="osint-flag-pill ${topVal === v ? 'active' : ''}" onclick="SLOSINT.setTopSites('${v}')">${lbl}</button>`
+          ).join('')}
+          <span class="osint-pill-label" style="margin-left:6px">Timeout:</span>
+          ${[8, 12, 20].map(t =>
+            `<button type="button" class="osint-flag-pill ${Number(_cliOptions.maigret_site_timeout) === t ? 'active' : ''}" onclick="SLOSINT.setCliOption('maigret_site_timeout', ${t})">${t}s</button>`
+          ).join('')}
+        </div>
+      </div>`;
+    } else if (engine === 'tookie') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>Tookie-OSINT CLI Options</strong><code>-W / -t &lt;threads&gt;</code></div>
+        <div class="osint-pill-row">
+          <button type="button" class="osint-flag-pill ${_cliOptions.tookie_webscrape ? 'active' : ''}" onclick="SLOSINT.toggleCliOption('tookie_webscrape')">🌐 Deep Web-Scrape (-W)</button>
+          <span class="osint-pill-label" style="margin-left:6px">Threads:</span>
+          ${[10, 15, 25].map(t =>
+            `<button type="button" class="osint-flag-pill ${Number(_cliOptions.tookie_threads) === t ? 'active' : ''}" onclick="SLOSINT.setCliOption('tookie_threads', ${t})">${t}</button>`
+          ).join('')}
+        </div>
+      </div>`;
+    } else if (engine === 'sherlock') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>Sherlock CLI Options</strong><code>--timeout / --nsfw</code></div>
+        <div class="osint-pill-row">
+          <span class="osint-pill-label">Timeout:</span>
+          ${[10, 15, 25].map(t =>
+            `<button type="button" class="osint-flag-pill ${Number(_cliOptions.sherlock_timeout) === t ? 'active' : ''}" onclick="SLOSINT.setCliOption('sherlock_timeout', ${t})">${t}s</button>`
+          ).join('')}
+          <button type="button" class="osint-flag-pill ${_cliOptions.sherlock_nsfw ? 'active' : ''}" onclick="SLOSINT.toggleCliOption('sherlock_nsfw')">🔞 Include NSFW (--nsfw)</button>
+        </div>
+      </div>`;
+    } else if (engine === 'blackbird') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>Blackbird CLI Options</strong><code>--no-nsfw</code></div>
+        <div class="osint-pill-row">
+          <button type="button" class="osint-flag-pill ${_cliOptions.blackbird_nsfw ? 'active' : ''}" onclick="SLOSINT.toggleCliOption('blackbird_nsfw')">🔞 Include NSFW Sites</button>
+        </div>
+      </div>`;
+    } else if (engine === 'holehe') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>Holehe Coverage</strong><code>35 quick vs 120+ all</code></div>
+        <div class="osint-pill-row">
+          <button type="button" class="osint-flag-pill ${!_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', false)">⚡ Quick 35 Key Sites</button>
+          <button type="button" class="osint-flag-pill ${_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', true)">🔥 All 120+ Sites</button>
+        </div>
+      </div>`;
+    } else if (engine === 'spiderfoot') {
+      wrap.innerHTML = `<div class="osint-cli-group">
+        <div class="osint-cli-group-head"><strong>SpiderFoot Scan Depth</strong><code>passive vs full graph</code></div>
+        <div class="osint-pill-row">
+          <button type="button" class="osint-flag-pill ${_cliOptions.spiderfoot_profile !== 'deep' ? 'active' : ''}" onclick="SLOSINT.setCliOption('spiderfoot_profile', 'passive')">⚡ Passive Safe Modules</button>
+          <button type="button" class="osint-flag-pill ${_cliOptions.spiderfoot_profile === 'deep' ? 'active' : ''}" onclick="SLOSINT.setCliOption('spiderfoot_profile', 'deep')">🔥 Full Deep Graph</button>
+        </div>
+      </div>`;
+    } else {
+      wrap.innerHTML = '';
+    }
+  }
+
+  function _formatEngineCliLine(engine, ctx) {
+    const { handle, email, phone, plate, img, deep, topSites } = ctx;
+    const sfTarget = email !== '<email>' ? email : (phone !== '<phone>' ? phone : handle);
+    const mgTimeout = _cliOptions.maigret_site_timeout || 12;
+    const mgScope = _cliOptions.maigret_all_sites ? '--all-sites' : `--top-sites ${topSites}`;
+    const tkThreads = _cliOptions.tookie_threads || (deep ? 15 : 10);
+    const tkW = (_cliOptions.tookie_webscrape || deep) ? ' -W' : '';
+    const shTimeout = _cliOptions.sherlock_timeout || (deep ? 15 : 10);
+    const shNsfw = _cliOptions.sherlock_nsfw ? ' --nsfw' : '';
+    const bbNsfw = _cliOptions.blackbird_nsfw ? '' : ' --no-nsfw';
+    const hhAll = _cliOptions.holehe_all_modules || deep;
+    const sfDeep = _cliOptions.spiderfoot_profile === 'deep' || deep;
+
+    switch (engine) {
+      case 'maigret': return `maigret ${handle} -J simple --timeout ${mgTimeout} --no-recursion --no-autoupdate ${mgScope}`;
+      case 'tookie': return `python brib.py -u ${handle} -o json -t ${tkThreads}${tkW}`;
+      case 'sherlock': return `sherlock --csv --no-color --timeout ${shTimeout}${shNsfw} ${handle}`;
+      case 'blackbird': return `python blackbird.py --json --no-update${bbNsfw} ${email !== '<email>' ? '--email ' + email : '--username ' + handle}`;
+      case 'spiderfoot': return `sf.py -s ${sfTarget} -o json -q${sfDeep ? '' : ' -m sfp_accounts,sfp_social_media,sfp_names,sfp_phone,…'}`;
+      case 'ignorant': return `# module  ignorant.core → phone ${phone} (${Array.from(_ignorantPlatforms).join(' / ')})`;
+      case 'phone_intel': return `# module  phone_intel → ${phone} (carrier + burner + dorks + Reddit/GitHub/HudsonRock/Tellows + OSM)`;
+      case 'holehe': return `# module  holehe.core → ${email} (${hhAll ? 'all 120+ modules' : 'quick 35 sites'}, 3 concurrent)`;
+      case 'ghunt': return `ghunt email ${email} --json <out.json>`;
+      case 'h8mail': return `h8mail -t ${email} -j <out.json>`;
+      case 'hibf': return `# HTTPS   POST haveibeenflocked.com/api/search/text (plate ${plate} hashed)`;
+      case 'toutatis': return `# module  toutatis.core.getInfo(${handle}, $INSTAGRAM_SESSION_ID)`;
+      case 'instaloader': return `# module  instaloader.Profile.from_username(${handle})`;
+      case 'exiftool': return `exiftool -j -n ${img}`;
+      default: return '';
+    }
+  }
+
+  function _updateSingleTestCliPreview() {
+    const el = $('osintTestCliPreview');
+    if (!el) return;
+    const engine = $('osintTestEngineSelect')?.value || 'tookie';
+    const raw = ($('osintTestTargetInput')?.value || '').trim();
+    const topSites = $('osintTopSites')?.value || '80';
+    const img = _testImageFile ? _testImageFile.name : (raw || '<uploaded_photo_or_url>');
+    const ctx = {
+      handle: raw || '<handle>',
+      email: (raw.includes('@') ? raw : '<email>'),
+      phone: raw || '<phone>',
+      plate: raw || '<plate>',
+      img,
+      deep: false,
+      topSites,
+    };
+    el.textContent = _formatEngineCliLine(engine, ctx);
   }
 
   function _updateCliPreview() {
@@ -676,24 +1234,10 @@
     const img = _scanImageFile ? _scanImageFile.name : (($('osintImageUrl')?.value || '').trim() || '<image_url_or_upload>');
     const deep = $('osintDeepScan')?.checked || false;
     const topSites = $('osintTopSites')?.value || (deep ? '800' : '80');
-    // Mirrors the argv built in osint-worker/runners.py. Engines marked "module"
-    // run in-process through the tool's Python API, not a shell command.
-    const cmds = [];
-    const sfTarget = email !== '<email>' ? email : (phone !== '<phone>' ? phone : handle);
-    if (_selectedEngines.has('maigret')) cmds.push(`maigret ${handle} -J simple --timeout 12 --no-recursion --no-autoupdate --top-sites ${topSites}`);
-    if (_selectedEngines.has('tookie')) cmds.push(`python brib.py -u ${handle} -o json -t <threads>${deep ? ' -W' : ''}`);
-    if (_selectedEngines.has('sherlock')) cmds.push(`sherlock --csv --no-color --timeout <s> ${handle}`);
-    if (_selectedEngines.has('blackbird')) cmds.push(`python blackbird.py --json --no-update --no-nsfw ${email !== '<email>' ? '--email ' + email : '--username ' + handle}`);
-    if (_selectedEngines.has('spiderfoot')) cmds.push(`sf.py -s ${sfTarget} -o json -q${deep ? '' : ' -m sfp_accounts,sfp_social_media,sfp_names,sfp_phone,…'}`);
-    if (_selectedEngines.has('ignorant')) cmds.push(`# module  ignorant.core → phone ${phone} (IG / Snapchat / Amazon)`);
-    if (_selectedEngines.has('holehe')) cmds.push(`# module  holehe.core → ${email} (${deep ? 'all 120+ modules' : 'quick module set'}, 3 concurrent)`);
-    if (_selectedEngines.has('ghunt')) cmds.push(`ghunt email ${email} --json <out.json>`);
-    if (_selectedEngines.has('h8mail')) cmds.push(`h8mail -t ${email} -j <out.json>`);
-    if (_selectedEngines.has('hibf')) cmds.push(`# HTTPS   POST haveibeenflocked.com/api/search/text (plate hashed, never stored)`);
-    if (_selectedEngines.has('toutatis')) cmds.push(`# module  toutatis.core.getInfo(${handle}, $INSTAGRAM_SESSION_ID)`);
-    if (_selectedEngines.has('instaloader')) cmds.push(`# module  instaloader.Profile.from_username(${handle})`);
-    if (_selectedEngines.has('exiftool')) cmds.push(`exiftool -j -n ${img}`);
-    el.textContent = cmds.length ? cmds.join('\n') : '# Select at least one engine';
+    const ctx = { handle, email, phone, plate, img, deep, topSites };
+    const order = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'ghunt', 'h8mail', 'hibf', 'toutatis', 'instaloader', 'exiftool'];
+    const cmds = order.filter(e => _selectedEngines.has(e)).map(e => _formatEngineCliLine(e, ctx)).filter(Boolean);
+    el.textContent = cmds.length ? cmds.join('\n') : '# Select at least one package';
   }
 
   function _updateEngineChips() {
@@ -701,6 +1245,7 @@
       const eng = chip.dataset.engine;
       chip.classList.toggle('active', _selectedEngines.has(eng));
     });
+    _updateLaunchCta();
   }
 
   function _updateAdaptiveFields() {
@@ -709,13 +1254,17 @@
     if (emailField) emailField.style.display = '';
     if (phoneField) phoneField.style.display = '';
 
-    // Auto-suggest Ignorant when a phone is present (phone-registration engine)
+    // Auto-suggest Ignorant + Phone Intel when a phone is present
     const phone = ($('osintPhone')?.value || '').trim();
     if (phone && phone.replace(/\D/g, '').length >= 10) {
-      if (!_selectedEngines.has('ignorant')) {
-        _selectedEngines.add('ignorant');
-        _updateEngineChips();
+      let phChanged = false;
+      for (const eng of ['ignorant', 'phone_intel']) {
+        if (!_selectedEngines.has(eng)) {
+          _selectedEngines.add(eng);
+          phChanged = true;
+        }
       }
+      if (phChanged) _updateEngineChips();
     }
 
     const email = ($('osintEmail')?.value || '').trim();
@@ -861,6 +1410,7 @@
         fd.append('second_opinion', String(secondOpinion));
         if (topSites !== null) fd.append('top_sites', String(topSites));
         fd.append('derive_usernames', String(deriveUsernames));
+        fd.append('cli_options_json', JSON.stringify(_buildCliOptionsPayload()));
         if (notes) fd.append('notes', notes);
         r = await fetch(`${API}/api/osint/scan/upload`, {
           method: 'POST',
@@ -887,6 +1437,7 @@
             second_opinion: secondOpinion,
             top_sites: topSites,
             derive_usernames: deriveUsernames,
+            cli_options: _buildCliOptionsPayload(),
             notes,
           }),
         });
@@ -911,7 +1462,7 @@
     } finally {
       btn.disabled = false;
       btn.classList.remove('running');
-      btn.textContent = '🔍 Run OSINT Scan';
+      _updateLaunchCta();
     }
   }
 
@@ -1484,28 +2035,459 @@
   function switchSubtab(subtab) {
     _activeSubtab = subtab;
 
-    // Toggle subtab buttons
+    // Toggle subtab buttons + ARIA selected state
     document.querySelectorAll('.osint-subtab-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.subtab === subtab);
+      const isSelected = btn.dataset.subtab === subtab;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
     });
 
     // Toggle view elements
-    const subtabs = ['scan', 'engines', 'geo', 'trape'];
+    const subtabs = ['scan', 'phone', 'engines', 'geo', 'trape'];
     subtabs.forEach(st => {
       const view = $('osintSubtabView' + st.charAt(0).toUpperCase() + st.slice(1));
       if (view) {
-        view.classList.toggle('active', st === subtab);
-        view.style.display = st === subtab ? 'block' : 'none';
+        const isCurrent = st === subtab;
+        view.classList.toggle('active', isCurrent);
+        view.hidden = !isCurrent;
+        view.style.display = isCurrent ? 'block' : 'none';
       }
     });
 
     if (subtab === 'engines') {
       _checkToolStatus();
+      _renderSingleTestCliOptions();
+      _updateSingleTestCliPreview();
+    } else if (subtab === 'phone') {
+      if (_phoneMap) {
+        setTimeout(() => { try { _phoneMap.invalidateSize(); } catch (_) {} }, 120);
+      }
     } else if (subtab === 'geo') {
       _renderGeoPointsList();
     } else if (subtab === 'trape') {
       _loadTrapeSessions();
     }
+  }
+
+  // ── Unified Phone Intelligence Suite (PhoneInfoga + Ignorant + phonsint + SearchPhone + PhoneIntel + SpiderFoot) ──
+  function setPhoneMode(mode) {
+    _phoneMode = mode === 'batch' ? 'batch' : 'single';
+    document.querySelectorAll('[data-phone-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.phoneMode === _phoneMode);
+    });
+    const singleWrap = $('osintPhoneSingleWrap');
+    const batchWrap = $('osintPhoneBatchWrap');
+    if (singleWrap) singleWrap.hidden = _phoneMode !== 'single';
+    if (batchWrap) batchWrap.hidden = _phoneMode !== 'batch';
+  }
+
+  function applyPhonePreset(preset) {
+    document.querySelectorAll('[data-phone-preset]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.phonePreset === preset);
+    });
+    const setChk = (id, val) => { const el = $(id); if (el) el.checked = !!val; };
+    if (preset === 'burner') {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', false);
+      setChk('piChkGithub', false);
+      setChk('piChkHudsonRock', false);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', false);
+      setChk('piChkSerpApi', false);
+      toast('Armed Burner / VoIP Audit preset', 'success');
+    } else if (preset === 'deep') {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', true);
+      setChk('piChkGithub', true);
+      setChk('piChkHudsonRock', true);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', true);
+      setChk('piChkSerpApi', true);
+      toast('Armed Full Max Recon preset (+SpiderFoot)', 'success');
+    } else {
+      setChk('piChkCarrier', true);
+      setChk('piChkIgnorant', true);
+      setChk('piChkDorks', true);
+      setChk('piChkGeo', true);
+      setChk('piChkReddit', true);
+      setChk('piChkGithub', true);
+      setChk('piChkHudsonRock', true);
+      setChk('piChkReputation', true);
+      setChk('piChkSpiderfoot', false);
+      setChk('piChkSerpApi', false);
+      toast('Armed Standard Silent Recon preset', 'success');
+    }
+  }
+
+  function toggleIgnorantPlatform(plat) {
+    if (_ignorantPlatforms.has(plat)) {
+      if (_ignorantPlatforms.size > 1) _ignorantPlatforms.delete(plat);
+    } else {
+      _ignorantPlatforms.add(plat);
+    }
+    document.querySelectorAll('[data-ig-plat]').forEach(btn => {
+      btn.classList.toggle('active', _ignorantPlatforms.has(btn.dataset.igPlat));
+    });
+    _updateCliPreview();
+  }
+
+  async function loadSkipPhoneBatch() {
+    setPhoneMode('batch');
+    toast('Loading active & forfeited bond phones…', 'info');
+    try {
+      const r = await fetch(`${API}/api/osint/phone/skip-batch?limit=20`, {
+        headers: headers(),
+        credentials: 'same-origin',
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        toast(err.detail || `Failed to load skip phones (${r.status})`, 'error');
+        return;
+      }
+      const data = await r.json();
+      const items = data.items || [];
+      if (!items.length) {
+        toast('No active bond phone numbers found in database', 'info');
+        return;
+      }
+      const lines = items.map(it => `${it.phone}, ${it.label || 'Defendant'}${it.status ? ' [' + it.status + ']' : ''}${it.county ? ' · ' + it.county : ''}`);
+      if ($('osintPhoneBatchInput')) $('osintPhoneBatchInput').value = lines.join('\n');
+      toast(`Loaded ${items.length} prioritized skip / bond phone(s)`, 'success');
+    } catch (e) {
+      toast(`Error loading skip phones: ${e.message}`, 'error');
+    }
+  }
+
+  function _parsePhoneBatchItems() {
+    if (_phoneMode === 'single') {
+      const phone = ($('osintPhoneSingleInput')?.value || '').trim();
+      const label = ($('osintPhoneSingleLabel')?.value || '').trim();
+      if (!phone) return [];
+      return [{ phone, label: label || _loadedSubject?.full_name || null, subject_id: _loadedSubject?.subject_id || null }];
+    }
+    const raw = ($('osintPhoneBatchInput')?.value || '').trim();
+    if (!raw) return [];
+    const items = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith('#')) continue;
+      const parts = clean.split(',');
+      const phone = (parts[0] || '').trim();
+      const label = parts.slice(1).join(',').trim() || null;
+      if (phone.replace(/\D/g, '').length >= 7) {
+        items.push({ phone, label });
+      }
+      if (items.length >= 25) break;
+    }
+    return items;
+  }
+
+  async function runPhoneSuite() {
+    const items = _parsePhoneBatchItems();
+    if (!items.length) {
+      toast(_phoneMode === 'single' ? 'Enter a valid phone number first' : 'Enter or load at least one phone number', 'error');
+      return;
+    }
+
+    const btn = $('osintPhoneRunBtn');
+    const outBox = $('osintPhoneResults');
+    const sumBar = $('osintPhoneSummaryBar');
+    const mapCard = $('osintPhoneMapCard');
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = `⟳ Scanning ${items.length} Phone${items.length > 1 ? 's' : ''}…`;
+    }
+    if (outBox) {
+      outBox.innerHTML = `<div class="osint-empty" style="padding:36px 16px">
+        <span class="osint-spinner" aria-hidden="true" style="width:24px;height:24px"></span>
+        <div class="empty-text" style="margin-top:12px">Running silent phone recon on ${items.length} number${items.length > 1 ? 's' : ''} (zero SMS/alerts sent)…</div>
+      </div>`;
+    }
+
+    const payload = {
+      items,
+      run_phone_intel: true,
+      run_ignorant: !!$('piChkIgnorant')?.checked,
+      ignorant_platforms: Array.from(_ignorantPlatforms),
+      run_spiderfoot: !!$('piChkSpiderfoot')?.checked,
+      spiderfoot_deep: _cliOptions.spiderfoot_profile === 'deep',
+      phone_intel_options: {
+        check_carrier_api: !!$('piChkCarrier')?.checked,
+        check_reddit: !!$('piChkReddit')?.checked,
+        check_github: !!$('piChkGithub')?.checked,
+        check_hudsonrock: !!$('piChkHudsonRock')?.checked,
+        check_reputation: !!$('piChkReputation')?.checked,
+        check_serpapi: !!$('piChkSerpApi')?.checked,
+        geocode_region: !!$('piChkGeo')?.checked,
+        generate_dorks: !!$('piChkDorks')?.checked,
+      },
+    };
+
+    try {
+      const r = await fetch(`${API}/api/osint/phone/recon`, {
+        method: 'POST',
+        headers: headers(),
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        if (outBox) outBox.innerHTML = `<div style="color:var(--osint-danger);padding:12px">❌ Phone recon failed: ${_esc(err.detail || r.statusText)}</div>`;
+        return;
+      }
+      const data = await r.json();
+      _phoneLastResults = data;
+      _renderPhoneSuiteResults(data, sumBar, mapCard, outBox);
+      const s = data.summary || {};
+      toast(`Phone Intel complete: ${s.total || 0} checked · ${s.high_burner_risk || 0} VoIP/burner · ${s.silent_social_hits || 0} social hit(s)`, 'success');
+    } catch (e) {
+      if (outBox) outBox.innerHTML = `<div style="color:var(--osint-danger);padding:12px">❌ Network error: ${_esc(e.message)}</div>`;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '📞 Run Phone Intelligence';
+      }
+    }
+  }
+
+  function _renderPhoneMap(results) {
+    const mapCard = $('osintPhoneMapCard');
+    const mapEl = $('osintPhoneMap');
+    if (!mapCard || !mapEl) return;
+
+    const markers = [];
+    for (const row of (results || [])) {
+      for (const gp of (row.geo_points || [])) {
+        if (gp && gp.latitude != null && gp.longitude != null) {
+          markers.push({
+            lat: Number(gp.latitude),
+            lon: Number(gp.longitude),
+            label: row.label || row.phone,
+            phone: row.phone_intel?.metadata?.international || row.phone,
+            carrier: row.phone_intel?.metadata?.carrier || 'Unknown / Ported',
+            risk: row.burner_risk || 'low',
+            place: gp.label || '',
+          });
+        }
+      }
+    }
+
+    if (!markers.length || typeof window.L === 'undefined') {
+      mapCard.style.display = 'none';
+      return;
+    }
+
+    mapCard.style.display = 'block';
+    if (!_phoneMap) {
+      _phoneMap = window.L.map('osintPhoneMap', { zoomControl: true }).setView([markers[0].lat, markers[0].lon], 7);
+      window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18,
+        attribution: '&copy; OpenStreetMap contributors',
+      }).addTo(_phoneMap);
+      _phoneMapLayer = window.L.layerGroup().addTo(_phoneMap);
+    } else {
+      _phoneMapLayer.clearLayers();
+    }
+
+    const bounds = [];
+    markers.forEach(m => {
+      if (!Number.isFinite(m.lat) || !Number.isFinite(m.lon)) return;
+      const color = m.risk === 'high' ? '#f87171' : (m.risk === 'medium' ? '#fbbf24' : '#10b981');
+      const marker = window.L.circleMarker([m.lat, m.lon], {
+        radius: 9,
+        color,
+        fillColor: color,
+        fillOpacity: 0.7,
+        weight: 2,
+      });
+      marker.bindPopup(`<strong>${_esc(m.label)}</strong><br/>${_esc(m.phone)}<br/>Carrier: ${_esc(m.carrier)}<br/>Burner Risk: <strong>${_esc(m.risk.toUpperCase())}</strong><br/><small>${_esc(m.place)}</small>`);
+      marker.addTo(_phoneMapLayer);
+      bounds.push([m.lat, m.lon]);
+    });
+
+    setTimeout(() => {
+      try {
+        _phoneMap.invalidateSize();
+        if (bounds.length === 1) _phoneMap.setView(bounds[0], 9);
+        else if (bounds.length > 1) _phoneMap.fitBounds(bounds, { padding: [28, 28], maxZoom: 10 });
+      } catch (_) {}
+    }, 100);
+  }
+
+  function _renderPhoneSuiteResults(data, sumBar, mapCard, outBox) {
+    const results = data?.results || [];
+    const s = data?.summary || {};
+    if (sumBar) {
+      sumBar.style.display = 'block';
+      const kpiEl = $('osintPhoneKpis');
+      if (kpiEl) {
+        kpiEl.innerHTML = `
+          <div class="osint-kpi"><div class="kpi-value">${s.total || results.length}</div><div class="kpi-label">Phones Scanned</div></div>
+          <div class="osint-kpi"><div class="kpi-value" style="color:${(s.high_burner_risk || 0) ? 'var(--osint-danger)' : 'var(--osint-accent)'}">${s.high_burner_risk || 0}</div><div class="kpi-label">VoIP / Burner Risk</div></div>
+          <div class="osint-kpi"><div class="kpi-value" style="color:var(--osint-info)">${s.silent_social_hits || 0}</div><div class="kpi-label">Social Accounts</div></div>
+          <div class="osint-kpi"><div class="kpi-value">${s.geo_points_count || 0}</div><div class="kpi-label">Mapped Regions</div></div>`;
+      }
+    }
+
+    _renderPhoneMap(results);
+    if (!outBox) return;
+
+    const dorkCatLabels = {
+      social: '👤 Social Media',
+      people: '📋 People & Records',
+      reputation: '🛡️ Reputation & Spam',
+      disposable: '🔥 Burner / Temp SMS',
+      web: '🌐 Web & Classifieds',
+    };
+
+    outBox.innerHTML = results.map(row => {
+      const pi = row.phone_intel || {};
+      const meta = pi.metadata || {};
+      const checks = pi.checks || {};
+      const risk = row.burner_risk || 'low';
+      const riskLabel = risk === 'high' ? '🚨 HIGH VOIP / BURNER RISK' : (risk === 'medium' ? '⚠️ MEDIUM RISK' : '✅ LOW BURNER RISK');
+      const displayNum = meta.international || meta.e164 || row.phone;
+      const igAccts = (row.ignorant && row.ignorant.accounts) || [];
+      const reddit = checks.reddit || {};
+      const github = checks.github || {};
+      const hr = checks.hudsonrock || {};
+      const rep = checks.reputation || {};
+      const dorks = pi.dorks || {};
+
+      const kvCards = [
+        ['E.164 / Valid', `${meta.e164 || row.phone} · ${meta.valid ? 'Valid' : 'Check'}`],
+        ['Line Type', (meta.line_type || 'unknown').replace(/_/g, ' ')],
+        ['Carrier', meta.carrier || 'Unknown / Ported'],
+        ['Area-Code Region', meta.location || meta.region_code || '—'],
+        ['Timezone', (meta.timezones || []).join(', ') || '—'],
+        ['Carrier Source', meta.carrier_provider || 'phonenumbers'],
+      ].map(([k, v]) => `<div class="osint-exif-kv"><div class="osint-exif-kv-label">${_esc(k)}</div><div class="osint-exif-kv-val">${_esc(String(v))}</div></div>`).join('');
+
+      const igHtml = row.ignorant
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>📱 Silent Social (Ignorant)</span><span>${igAccts.length} found</span></div>
+            ${igAccts.length
+              ? igAccts.map(a => `<div style="color:var(--osint-accent-bright)">✓ Registered on <strong>${_esc(a.platform)}</strong></div>`).join('')
+              : `<div style="color:var(--osint-muted)">${_esc(row.ignorant.warning || row.ignorant.error || 'No silent registrations detected')}</div>`}
+          </div>`
+        : '';
+
+      const hrHtml = checks.hudsonrock
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🕳️ Hudson Rock Infostealer</span><span>${hr.stealers || 0} hit(s)</span></div>
+            ${hr.stealers
+              ? `<div style="color:#fca5a5;font-weight:600">⚠️ Found in ${hr.stealers} infostealer log(s)</div>`
+              : `<div style="color:var(--osint-muted)">${hr.status === 'no_hits' ? 'No infostealer exposure found' : _esc(hr.status || 'checked')}</div>`}
+          </div>`
+        : '';
+
+      const repHtml = checks.reputation
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🛡️ Tellows / SpamCalls</span><span>${rep.tellows_score != null ? `Score ${rep.tellows_score}/9` : 'Links Ready'}</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+              ${rep.tellows_url ? `<a href="${_esc(rep.tellows_url)}" target="_blank" rel="noopener" class="osint-dork-pill">Tellows ↗</a>` : ''}
+              ${rep.spamcalls_url ? `<a href="${_esc(rep.spamcalls_url)}" target="_blank" rel="noopener" class="osint-dork-pill">SpamCalls ↗</a>` : ''}
+            </div>
+          </div>`
+        : '';
+
+      const mentionsHtml = (checks.reddit || checks.github)
+        ? `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>🔍 Public Mentions</span><span>${(reddit.hits?.length || 0) + (github.hits?.length || 0)} hit(s)</span></div>
+            ${[...(reddit.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">Reddit: ${_esc(h.title)}</a></div>`),
+               ...(github.hits || []).map(h => `<div><a href="${_esc(h.url)}" target="_blank" rel="noopener" style="color:#7dd3fc">GitHub (${_esc(h.repo)}): ${_esc(h.title)}</a></div>`)].join('')
+              || `<div style="color:var(--osint-muted)">Reddit: ${_esc(reddit.status || 'off')} · GitHub: ${_esc(github.status || 'off')}</div>`}
+          </div>`
+        : '';
+
+      const dorkBlocks = Object.keys(dorks).length
+        ? `<details class="osint-cli-drawer" ${results.length === 1 ? 'open' : ''}>
+            <summary>🔎 1-Click Categorized Search Dorks (${Object.values(dorks).reduce((a, b) => a + b.length, 0)} links)</summary>
+            <div class="osint-dork-grid" style="margin-top:10px">
+              ${Object.entries(dorks).map(([cat, links]) => `
+                <div class="osint-dork-cat">
+                  <div class="osint-dork-cat-title">${dorkCatLabels[cat] || _esc(cat)}</div>
+                  <div class="osint-dork-links">
+                    ${links.map(l => `<a href="${_esc(l.url)}" target="_blank" rel="noopener" class="osint-dork-pill" title="${_esc(l.engine)}">${_esc(l.label)} ↗</a>`).join('')}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </details>`
+        : '';
+
+      const riskReasonsHtml = (pi.risk_reasons || []).length
+        ? `<div style="font-size:0.7rem;color:${risk === 'high' ? '#fca5a5' : 'var(--osint-warning)'}">• ${(pi.risk_reasons || []).map(r => _esc(r)).join(' · ')}</div>`
+        : '';
+
+      return `<div class="osint-phone-result-card risk-${_esc(risk)}">
+        <div class="osint-phone-result-head">
+          <div>
+            <div style="font-size:0.92rem;font-weight:700;color:var(--osint-text)">📞 ${_esc(displayNum)}${row.label ? ` <span style="color:var(--osint-muted);font-weight:500">· ${_esc(row.label)}</span>` : ''}</div>
+            ${riskReasonsHtml}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
+            <button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('phone','${_esc(meta.e164 || row.phone)}')">🔄 Full Skip-Trace</button>
+            <button type="button" class="dossier-act-btn" onclick="SLOSINT.sendPhoneToTrape('${_esc(meta.e164 || row.phone)}','${_esc(row.label || '')}')">📍 Location Lure</button>
+          </div>
+        </div>
+        <div class="osint-exif-summary-grid">${kvCards}</div>
+        <div class="osint-phone-mentions-grid">${igHtml}${hrHtml}${repHtml}${mentionsHtml}</div>
+        ${dorkBlocks}
+      </div>`;
+    }).join('');
+  }
+
+  function sendPhoneToTrape(phone, label) {
+    if ($('trapeSubjectPhone')) $('trapeSubjectPhone').value = phone || '';
+    if ($('trapeSubjectId') && label) $('trapeSubjectId').value = label;
+    switchSubtab('trape');
+    toast(`Loaded ${phone} into Trape Location Lure`, 'success');
+  }
+
+  function exportPhoneResultsJSON() {
+    if (!_phoneLastResults) { toast('Run a phone recon scan first', 'error'); return; }
+    const jsonText = JSON.stringify(_phoneLastResults, null, 2);
+    const blob = new Blob([(window.slRedactKeys ? window.slRedactKeys(jsonText) : jsonText)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `shamrock_phone_intel_${Date.now()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  function exportPhoneResultsCSV() {
+    if (!_phoneLastResults?.results?.length) { toast('Run a phone recon scan first', 'error'); return; }
+    const escCsv = (v) => {
+      let s = String(v ?? '').replace(/\r?\n/g, ' ');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
+    const header = ['Label', 'Phone_E164', 'Valid', 'Line_Type', 'Carrier', 'Region', 'Burner_Risk', 'Silent_Social_Platforms', 'HudsonRock_Stealers', 'Tellows_Score'];
+    const rows = _phoneLastResults.results.map(r => {
+      const m = r.phone_intel?.metadata || {};
+      const c = r.phone_intel?.checks || {};
+      const socials = ((r.ignorant?.accounts) || []).map(a => a.platform).join('; ');
+      return [
+        r.label || '', m.e164 || r.phone, m.valid ? 'true' : 'false', m.line_type || '',
+        m.carrier || '', m.location || m.region_code || '', r.burner_risk || '',
+        socials, c.hudsonrock?.stealers || 0, c.reputation?.tellows_score ?? '',
+      ].map(escCsv).join(',');
+    });
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([(window.slRedactKeys ? window.slRedactKeys(csv) : csv)], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `shamrock_phone_intel_${Date.now()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
   function _renderGeoPointsList() {
@@ -1652,6 +2634,72 @@
     </div>`;
   }
 
+  // ── Human-Readable Single-Package Result Renderer ──────────────────
+  function _renderQuickTestSummaryHtml(engine, scan) {
+    const accounts = scan?.accounts || [];
+    const entities = scan?.entities || [];
+    const geoPts = scan?.geo_points || [];
+    const prog = scan?.progress?.[engine] || {};
+    const errMsg = prog.error || scan?.error;
+    const warnMsg = prog.warning;
+    const status = scan?.status || 'completed';
+
+    let html = `<div class="osint-exif-report">
+      <div class="osint-exif-header">
+        <div class="osint-exif-title">⚡ ${_esc(engine.toUpperCase())} Results — <span class="report-status ${_esc(status)}">${_esc(status)}</span></div>
+        <span class="osint-exif-badge">${accounts.length} accounts · ${entities.length} entities${geoPts.length ? ` · ${geoPts.length} GPS` : ''}</span>
+      </div>`;
+
+    if (errMsg) {
+      html += `<div style="padding:9px 12px;border-radius:8px;background:rgba(248,113,113,0.12);border:1px solid rgba(248,113,113,0.35);color:#fca5a5;font-size:0.74rem">❌ ${_esc(errMsg)}</div>`;
+    } else if (warnMsg) {
+      html += `<div style="padding:8px 12px;border-radius:8px;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);color:#fde68a;font-size:0.72rem">⚠️ ${_esc(warnMsg)}</div>`;
+    }
+
+    if (accounts.length) {
+      html += `<div class="osint-accounts-grid" style="max-height:260px">${accounts.slice(0, 40).map(a => `
+        <div class="osint-account-card">
+          <div class="acct-icon">${_platformIcon(a.platform)}</div>
+          <div class="acct-info">
+            <div class="acct-platform">${_esc(a.platform)}</div>
+            <div class="acct-url" title="${_esc(a.url || '')}">${_esc(a.url || a.username || '')}</div>
+          </div>
+          <div class="acct-actions">
+            ${a.username ? `<button type="button" onclick="SLOSINT.pivotToScan('username','${_esc(a.username)}')" title="Pivot into Skip-Trace Studio">🔄</button>` : ''}
+            ${a.url ? `<button type="button" onclick="window.open('${_esc(a.url)}','_blank','noopener')" title="Open link">↗</button>` : ''}
+          </div>
+        </div>`).join('')}</div>`;
+    }
+
+    if (entities.length) {
+      html += `<div class="osint-entity-list">${entities.slice(0, 25).map(e => {
+        const t = String(e.type || '').toLowerCase();
+        let act = '';
+        if (t === 'email' || t === 'phone') {
+          act = `<button type="button" class="dossier-act-btn" onclick="SLOSINT.pivotToScan('${t}','${_esc(e.value)}')">🔄 Pivot</button>`;
+        } else if (t === 'location' || t === 'address') {
+          act = `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.value || '')}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>`;
+        }
+        return `<div class="osint-entity-row">
+          <span class="entity-type">${_esc(e.module || e.type)}</span>
+          <span class="entity-value">${_esc(e.value)}${e.context ? ' · ' + _esc(e.context) : ''}</span>
+          ${act}
+        </div>`;
+      }).join('')}</div>`;
+    }
+
+    if (!accounts.length && !entities.length && !errMsg) {
+      html += `<div style="font-size:0.74rem;color:var(--osint-muted);padding:6px 0">No matching accounts or entities found for this clue.</div>`;
+    }
+
+    html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      ${scan?._id ? `<button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(scan._id)}')">📋 Open Full Case Dossier</button>` : ''}
+    </div>
+    <details class="osint-exif-raw-details"><summary>View raw JSON response</summary><pre>${_esc(JSON.stringify(scan, null, 2))}</pre></details>
+    </div>`;
+    return html;
+  }
+
   // ── Single-Engine Test Tool ────────────────────────────────────────
   async function runSingleEngineTest() {
     const engine = $('osintTestEngineSelect')?.value || 'tookie';
@@ -1664,7 +2712,7 @@
       toast(
         engine === 'exiftool'
           ? 'Please upload an image file or enter an image HTTP/HTTPS URL for ExifTool'
-          : 'Please enter a target username, phone number, or URL',
+          : 'Please enter a target username, phone number, email, or plate',
         'error'
       );
       return;
@@ -1676,9 +2724,12 @@
 
     if (box) {
       box.style.display = 'block';
-      box.textContent = useUploadedImage
-        ? `⏳ Uploading ${_testImageFile.name} (${_formatBytes(_testImageFile.size)}) and running ExifTool...`
-        : `⏳ Running single-engine test for engine=${engine} target=${target}...`;
+      box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;font-size:0.78rem;color:var(--osint-text)">
+        <span class="osint-spinner" aria-hidden="true"></span>
+        <span>${useUploadedImage
+          ? `Uploading ${_esc(_testImageFile.name)} (${_formatBytes(_testImageFile.size)}) and running ExifTool…`
+          : `Running ${_esc(engine)} on ${_esc(target)}…`}</span>
+      </div>`;
     }
     if (runBtn) runBtn.disabled = true;
 
@@ -1692,6 +2743,7 @@
         fd.append('full_name', `EXIF: ${_testImageFile.name}`);
         fd.append('engines', 'exiftool');
         fd.append('deep_scan', 'false');
+        fd.append('cli_options_json', JSON.stringify(_buildCliOptionsPayload()));
         fd.append('notes', `Diagnostic ExifTool upload (${_testImageFile.name})`);
 
         r = await fetch(`${API}/api/osint/scan/upload`, {
@@ -1705,19 +2757,23 @@
         const isPhone = !isEmail && target.replace(/\D/g, '').length >= 10;
         const isUrl = target.startsWith('http://') || target.startsWith('https://');
         const isPlate = engine === 'hibf' || (!isEmail && !isPhone && !isUrl && /^[A-Za-z0-9-]{2,8}$/.test(target) && /[0-9]/.test(target));
+        const topSitesRaw = $('osintTopSites')?.value || '';
+        const topSites = topSitesRaw ? parseInt(topSitesRaw, 10) : null;
 
         const payload = {
           subject_type: 'defendant',
           subject_id: 'test_' + Date.now(),
-          full_name: 'Test Subject',
+          full_name: _loadedSubject?.full_name || target,
           usernames: (!isPhone && !isUrl && !isEmail && !isPlate) ? [target] : null,
-          phone: (isPhone || engine === 'ignorant') ? target : null,
+          phone: (isPhone || engine === 'ignorant' || engine === 'phone_intel') ? target : null,
           email: (isEmail || engine === 'holehe' || engine === 'ghunt' || engine === 'h8mail') ? target : null,
           image_url: (isUrl || engine === 'exiftool') ? target : null,
           license_plate: (isPlate || engine === 'hibf') ? target : null,
           engines: [engine],
           deep_scan: false,
-          notes: `Diagnostic test for ${engine}`,
+          top_sites: topSites,
+          cli_options: _buildCliOptionsPayload(),
+          notes: `Single-package run (${engine})`,
         };
 
         r = await fetch(`${API}/api/osint/scan`, {
@@ -1730,7 +2786,7 @@
 
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
-        if (box) box.textContent = `❌ Error starting scan: ${err.detail || r.statusText}`;
+        if (box) box.innerHTML = `<div style="color:var(--osint-danger)">❌ Error starting package: ${_esc(err.detail || r.statusText)}</div>`;
         if (runBtn) runBtn.disabled = false;
         return;
       }
@@ -1738,7 +2794,12 @@
       const data = await r.json();
       const scanId = data.scan_id;
 
-      if (box) box.textContent = `⚡ Scan initiated (${scanId}). Polling worker for results...`;
+      if (box) {
+        box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;font-size:0.78rem;color:var(--osint-text)">
+          <span class="osint-spinner" aria-hidden="true"></span>
+          <span>Package launched (<code>${_esc(scanId)}</code>). Gathering intelligence from worker…</span>
+        </div>`;
+      }
 
       // Poll until complete
       if (_testPollTimer) { clearInterval(_testPollTimer); _testPollTimer = null; }
@@ -1750,17 +2811,17 @@
           if (!res.ok) return;
           const scan = await res.json();
           const done = ['completed', 'failed', 'partial'].includes(scan.status);
-          if (done || attempts >= 20) {
+          if (done || attempts >= 24) {
             clearInterval(_testPollTimer);
             _testPollTimer = null;
             if (runBtn) runBtn.disabled = false;
             if (box) {
               if (!done) {
-                box.textContent = `⏳ Scan ${scanId} is still running on the worker (${scan.status}). Open it in Scan History shortly to view results.`;
+                box.innerHTML = `<div style="color:var(--osint-warning);font-size:0.76rem">⏳ Scan <code>${_esc(scanId)}</code> is still running (${_esc(scan.status)}). <button type="button" class="dossier-act-btn" onclick="SLOSINT.switchSubtab('scan');SLOSINT.openScan('${_esc(scanId)}')">Open in Dossier</button></div>`;
               } else if (engine === 'exiftool') {
                 box.innerHTML = _renderExifResultHtml(scan, { includeRawDetails: true });
               } else {
-                box.textContent = JSON.stringify(scan, null, 2);
+                box.innerHTML = _renderQuickTestSummaryHtml(engine, scan);
               }
             }
             if (done && engine === 'exiftool') {
@@ -1768,22 +2829,26 @@
               toast(`ExifTool analysis complete (${tags} EXIF tags extracted)`, scan.status === 'failed' ? 'error' : 'success');
               load();
             } else if (done) {
-              toast(`Diagnostic test for ${engine} complete (${scan.total_accounts || 0} accounts found)`, 'success');
+              toast(`${engine} complete (${scan.total_accounts || 0} accounts, ${scan.total_entities || 0} entities)`, scan.status === 'failed' ? 'error' : 'success');
+              load();
             }
           } else if (box) {
-            box.textContent = `⟳ Running ${engine} (${scan.status})... attempt ${attempts}/20`;
+            box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;font-size:0.78rem;color:var(--osint-text)">
+              <span class="osint-spinner" aria-hidden="true"></span>
+              <span>Running <strong>${_esc(engine)}</strong> (${_esc(scan.status)})… check ${attempts}/24</span>
+            </div>`;
           }
         } catch (e) {
           clearInterval(_testPollTimer);
           _testPollTimer = null;
           if (runBtn) runBtn.disabled = false;
-          if (box) box.textContent = `❌ Error polling diagnostic scan: ${e.message}`;
+          if (box) box.innerHTML = `<div style="color:var(--osint-danger)">❌ Error polling scan: ${_esc(e.message)}</div>`;
         }
       }, 2500);
 
     } catch (e) {
       if (runBtn) runBtn.disabled = false;
-      if (box) box.textContent = `❌ Network error: ${e.message}`;
+      if (box) box.innerHTML = `<div style="color:var(--osint-danger)">❌ Network error: ${_esc(e.message)}</div>`;
     }
   }
 

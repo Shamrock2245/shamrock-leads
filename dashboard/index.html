@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="/sl-multi-state.css?v=2">
   <link rel="stylesheet" href="/sl-premium.css?v=3">
   <link rel="stylesheet" href="/sl-enrichment.css?v=1">
-  <link rel="stylesheet" href="/sl-osint.css?v=5">
+  <link rel="stylesheet" href="/sl-osint.css?v=7">
   <link rel="stylesheet" href="/sl-palantir.css?v=6">
   <link rel="stylesheet" href="/sl-alpr.css?v=2">
   <link rel="stylesheet" href="/sl-bond-intelligence.css?v=5">
@@ -5921,176 +5921,333 @@
      ═══════════════════════════════════════════════════════ -->
 <div class="tab-content" id="tabOSINT">
   <div class="osint-workstation">
-    <!-- Header -->
+    <!-- Tactical Command Header -->
     <div class="osint-header">
-      <div class="osint-header-left">
-        <h2>🕵️ OSINT Intelligence Workstation</h2>
-        <p>Fugitive Recovery &amp; Skip-Trace Command Center · 13 Engines + Trape Lure · Admin Only</p>
+      <div class="osint-header-top">
+        <div class="osint-header-left">
+          <div class="osint-brand-eyebrow">
+            <span class="osint-admin-badge">🔒 Admin Recovery Command</span>
+            <span class="osint-queue-info" id="osintQueueInfo">0 running · 0 scans</span>
+          </div>
+          <h2>🕵️ OSINT Skip-Trace Workstation</h2>
+          <p>Run all 14 intelligence packages, Phone Intel Suite &amp; location lures with zero terminal commands — click a mission, load a skip, or launch any tool directly.</p>
+        </div>
+
+        <!-- 1-Click Quick-Load Skip / Active Bond Search -->
+        <div class="osint-quickload-box">
+          <search>
+            <label for="osintSubjectSearch" class="osint-quickload-label">⚡ Quick-Load Skip / Active Bond</label>
+            <div class="osint-quickload-input-wrap">
+              <input type="search" id="osintSubjectSearch" name="subject_lookup" placeholder="Type name, booking #, POA, or phone…" autocomplete="off" autocorrect="off" spellcheck="false" />
+              <button type="button" class="osint-refresh-btn" onclick="SLOSINT.refreshHealth()" title="Refresh OSINT worker engine status">🔄</button>
+            </div>
+            <div id="osintSubjectSearchResults" class="osint-quickload-dropdown" hidden></div>
+          </search>
+          <div id="osintLoadedSubjectBadge" class="osint-loaded-subject" hidden></div>
+        </div>
       </div>
-      <div class="osint-header-right">
-        <span class="osint-admin-badge">🔒 Admin</span>
+
+      <!-- Compact Live Engine Health Strip -->
+      <div class="osint-header-status-row">
+        <div id="osintConnectionBanner" class="osint-connection-banner" hidden>
+          <span class="osint-spinner" aria-hidden="true"></span> Checking OSINT worker status…
+        </div>
         <div class="osint-engine-pills" id="osintEnginePills"></div>
-        <span class="osint-queue-info" id="osintQueueInfo"></span>
       </div>
     </div>
-    <div id="osintConnectionBanner" class="osint-connection-banner" hidden>Checking OSINT worker…</div>
 
-    <!-- Workstation Sub-Tabs Navigation Bar -->
-    <div class="osint-subtabs-bar">
-      <button class="osint-subtab-btn active" data-subtab="scan" onclick="SLOSINT.switchSubtab('scan')">🔍 Multi-Engine Scanner</button>
-      <button class="osint-subtab-btn" data-subtab="engines" onclick="SLOSINT.switchSubtab('engines')">🧰 Engine Health &amp; Diagnostics</button>
-      <button class="osint-subtab-btn" data-subtab="geo" onclick="SLOSINT.switchSubtab('geo')">🗺️ Geo &amp; Media EXIF</button>
-      <button class="osint-subtab-btn" data-subtab="trape" onclick="SLOSINT.switchSubtab('trape')">🎯 Trape Skip-Trace</button>
+    <!-- Accessible Single-Row Workstation Sub-Tabs -->
+    <div class="osint-subtabs-bar" role="tablist" aria-label="OSINT Workstation Views">
+      <button type="button" role="tab" id="osintTabBtnScan" class="osint-subtab-btn active" data-subtab="scan" aria-selected="true" onclick="SLOSINT.switchSubtab('scan')">
+        <span class="subtab-icon" aria-hidden="true">🎯</span>
+        <span class="subtab-label">Skip-Trace Studio</span>
+      </button>
+      <button type="button" role="tab" id="osintTabBtnPhone" class="osint-subtab-btn" data-subtab="phone" aria-selected="false" onclick="SLOSINT.switchSubtab('phone')">
+        <span class="subtab-icon" aria-hidden="true">📞</span>
+        <span class="subtab-label">Phone Intel Suite</span>
+      </button>
+      <button type="button" role="tab" id="osintTabBtnEngines" class="osint-subtab-btn" data-subtab="engines" aria-selected="false" onclick="SLOSINT.switchSubtab('engines')">
+        <span class="subtab-icon" aria-hidden="true">🧰</span>
+        <span class="subtab-label">Package Launcher</span>
+        <span class="subtab-pill" id="osintEngineCountBadge">14</span>
+      </button>
+      <button type="button" role="tab" id="osintTabBtnGeo" class="osint-subtab-btn" data-subtab="geo" aria-selected="false" onclick="SLOSINT.switchSubtab('geo')">
+        <span class="subtab-icon" aria-hidden="true">📸</span>
+        <span class="subtab-label">Photo EXIF &amp; GPS</span>
+      </button>
+      <button type="button" role="tab" id="osintTabBtnTrape" class="osint-subtab-btn" data-subtab="trape" aria-selected="false" onclick="SLOSINT.switchSubtab('trape')">
+        <span class="subtab-icon" aria-hidden="true">📍</span>
+        <span class="subtab-label">Location Lure (Trape)</span>
+      </button>
     </div>
 
-    <!-- Subtab 1: Multi-Engine Scanner View -->
-    <div class="osint-subtab-view active" id="osintSubtabViewScan">
-      <!-- Main Grid -->
+    <!-- Subtab 1: Skip-Trace Studio (Multi-Engine Scanner) -->
+    <div class="osint-subtab-view active" id="osintSubtabViewScan" role="tabpanel" aria-labelledby="osintTabBtnScan">
       <div class="osint-main-grid">
-      <!-- Left Panel: Scan + List -->
+      <!-- Left Panel: Guided Builder + Scan History -->
       <div class="osint-left-panel">
         <!-- New Scan Card -->
-        <div class="osint-card">
-          <div class="osint-card-title"><span class="icon">🔍</span> New Fugitive / Skip-Trace Scan</div>
+        <div class="osint-card osint-studio-card">
+          <div class="osint-card-head-row">
+            <div class="osint-card-title" style="margin:0"><span class="icon">🎯</span> Launch Skip-Trace Mission</div>
+            <button type="button" class="osint-ghost-btn" onclick="SLOSINT.clearScanForm()" title="Reset all scan inputs">✕ Clear Form</button>
+          </div>
 
-          <!-- 1-Click Recovery Playbooks -->
-          <div class="osint-playbook-section">
-            <label class="osint-micro-label">1-Click Recovery Playbooks</label>
-            <div class="osint-playbook-bar">
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('full')" title="Auto-select every engine matching the identifiers you entered">🎯 Full Skip-Trace</button>
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('alias')" title="Maigret + Tookie + Sherlock + Blackbird + Toutatis + Instaloader">👤 Alias Hunt</button>
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('email')" title="GHunt (Maps/GAIA) + Holehe (120+ sites) + h8mail (Breaches) + Blackbird">✉️ Email → Maps/Breaches</button>
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('phone')" title="Ignorant (IG/Snap/Amazon) + SpiderFoot">📱 Phone Pivot</button>
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('plate')" title="HIBF Flock LE search audit logs">🚗 Plate Audit</button>
-              <button type="button" class="osint-playbook-btn" onclick="SLOSINT.applyPlaybook('photo')" title="ExifTool GPS &amp; camera metadata extraction">📸 Photo EXIF</button>
+          <!-- Step 1: Plain-English 1-Click Mission Cards -->
+          <div class="osint-step-block">
+            <div class="osint-step-header">
+              <span class="osint-step-num">01</span>
+              <span class="osint-step-title">Choose a Mission (or enter any clue below)</span>
+            </div>
+            <div class="osint-mission-grid">
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="full" onclick="SLOSINT.applyPlaybook('full')" title="Auto-select every engine matching the identifiers you entered">
+                <span class="mission-icon" aria-hidden="true">🎯</span>
+                <span class="mission-text"><strong>Full Skip-Trace</strong><small>Auto-run all matching tools</small></span>
+              </button>
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="alias" onclick="SLOSINT.applyPlaybook('alias')" title="Maigret + Tookie + Sherlock + Blackbird + Toutatis + Instaloader">
+                <span class="mission-icon" aria-hidden="true">👤</span>
+                <span class="mission-text"><strong>Social &amp; Alias Hunt</strong><small>300+ sites &amp; IG profiles</small></span>
+              </button>
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="email" onclick="SLOSINT.applyPlaybook('email')" title="GHunt (Maps/GAIA) + Holehe (120+ sites) + h8mail (Breaches) + Blackbird">
+                <span class="mission-icon" aria-hidden="true">✉️</span>
+                <span class="mission-text"><strong>Email → Maps &amp; Leaks</strong><small>Logins, reviews &amp; breaches</small></span>
+              </button>
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="phone" onclick="SLOSINT.applyPlaybook('phone')" title="Ignorant (IG/Snap/Amazon) + SpiderFoot">
+                <span class="mission-icon" aria-hidden="true">📱</span>
+                <span class="mission-text"><strong>Phone Pivot</strong><small>Passive app checks (silent)</small></span>
+              </button>
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="plate" onclick="SLOSINT.applyPlaybook('plate')" title="HIBF Flock LE search audit logs">
+                <span class="mission-icon" aria-hidden="true">🚗</span>
+                <span class="mission-text"><strong>Plate Audit</strong><small>Flock LE search logs</small></span>
+              </button>
+              <button type="button" class="osint-playbook-btn osint-mission-card" data-mission="photo" onclick="SLOSINT.applyPlaybook('photo')" title="ExifTool GPS &amp; camera metadata extraction">
+                <span class="mission-icon" aria-hidden="true">📸</span>
+                <span class="mission-text"><strong>Photo GPS / EXIF</strong><small>Hidden location &amp; camera</small></span>
+              </button>
             </div>
           </div>
 
-          <div class="osint-form-row">
-            <div class="osint-field">
-              <label>Subject Type</label>
-              <select id="osintSubjectType">
-                <option value="defendant">Defendant / Fugitive</option>
-                <option value="indemnitor">Indemnitor / Co-Signer</option>
-              </select>
+          <!-- Step 2: Subject & Clues -->
+          <div class="osint-step-block">
+            <div class="osint-step-header">
+              <span class="osint-step-num">02</span>
+              <span class="osint-step-title">Enter Known Clues <span class="osint-step-sub">Passive checks never notify the subject</span></span>
             </div>
-            <div class="osint-field">
-              <label>Case / Subject ID (optional)</label>
-              <input type="text" id="osintSubjectId" placeholder="Auto-generated if blank" />
-            </div>
-          </div>
 
-          <div class="osint-form-row full">
-            <div class="osint-field">
-              <label>Full Legal Name</label>
-              <input type="text" id="osintFullName" placeholder="John Michael Smith" />
+            <div class="osint-form-row">
+              <div class="osint-field">
+                <label for="osintSubjectType">Subject Type</label>
+                <select id="osintSubjectType">
+                  <option value="defendant">Defendant / Fugitive</option>
+                  <option value="indemnitor">Indemnitor / Co-Signer</option>
+                </select>
+              </div>
+              <div class="osint-field">
+                <label for="osintSubjectId">Case / Bond ID (optional)</label>
+                <input type="text" id="osintSubjectId" placeholder="Auto-generated if blank" autocorrect="off" spellcheck="false" />
+              </div>
             </div>
-          </div>
 
-          <div class="osint-form-row full">
-            <div class="osint-field">
-              <label>Known Usernames / Handles (comma-separated)</label>
-              <input type="text" id="osintUsernames" placeholder="jsmith, john.smith239" />
+            <div class="osint-form-row full">
+              <div class="osint-field">
+                <label for="osintFullName">Full Legal Name</label>
+                <input type="text" id="osintFullName" placeholder="John Michael Smith" autocomplete="name" />
+              </div>
             </div>
-          </div>
 
-          <div class="osint-form-row">
-            <div class="osint-field" id="osintEmailField">
-              <label>Email Address</label>
-              <input type="email" id="osintEmail" placeholder="subject@email.com" title="Auto-selects Holehe, h8mail, and GHunt (if logged in)" />
+            <div class="osint-form-row full">
+              <div class="osint-field" id="osintUsernamesField">
+                <label for="osintUsernames">Usernames / Social Handles <span class="field-hint">(comma-separated)</span></label>
+                <input type="text" id="osintUsernames" placeholder="jsmith, john.smith239" autocorrect="off" autocapitalize="none" spellcheck="false" />
+              </div>
             </div>
-            <div class="osint-field" id="osintPhoneField">
-              <label>Phone Number</label>
-              <input type="tel" id="osintPhone" placeholder="+1 239-555-0100" title="Auto-selects Ignorant passive phone check" />
-            </div>
-          </div>
 
-          <div class="osint-form-row">
-            <div class="osint-field" id="osintPlateField">
-              <label>License Plate (HIBF)</label>
-              <input type="text" id="osintPlate" maxlength="10" placeholder="ABC1234" title="Have I Been Flocked: public Flock LE search audit logs" autocomplete="off" />
+            <div class="osint-form-row">
+              <div class="osint-field" id="osintEmailField">
+                <label for="osintEmail">Email Address</label>
+                <input type="email" id="osintEmail" placeholder="subject@email.com" title="Auto-selects Holehe, h8mail, and GHunt (if logged in)" autocorrect="off" autocapitalize="none" spellcheck="false" />
+              </div>
+              <div class="osint-field" id="osintPhoneField">
+                <label for="osintPhone">Phone Number</label>
+                <input type="tel" id="osintPhone" placeholder="+1 239-555-0100" title="Auto-selects Ignorant passive phone check" />
+              </div>
             </div>
-            <div class="osint-field" id="osintImageUrlField">
-              <label for="osintImageUrl">Evidence Image (URL or Upload · ExifTool)</label>
-              <input type="url" id="osintImageUrl" placeholder="https://.../photo.jpg" title="Extracts GPS coordinates, camera model, and timestamps via ExifTool" autocorrect="off" autocapitalize="none" spellcheck="false" />
-              <div class="osint-upload-inline-row">
-                <input type="file" id="osintScanImageFile" name="scan_exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
-                <label for="osintScanImageFile" class="osint-upload-inline-btn">📤 Upload Photo</label>
-                <div id="osintScanFilePreview" class="osint-upload-inline-chip" hidden></div>
+
+            <div class="osint-form-row">
+              <div class="osint-field" id="osintPlateField">
+                <label for="osintPlate">License Plate (HIBF)</label>
+                <input type="text" id="osintPlate" maxlength="10" placeholder="ABC1234" title="Have I Been Flocked: public Flock LE search audit logs" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+              </div>
+              <div class="osint-field" id="osintImageUrlField">
+                <label for="osintImageUrl">Evidence Photo (URL or Upload)</label>
+                <input type="url" id="osintImageUrl" placeholder="https://.../photo.jpg" title="Extracts GPS coordinates, camera model, and timestamps via ExifTool" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                <div class="osint-upload-inline-row">
+                  <input type="file" id="osintScanImageFile" name="scan_exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
+                  <label for="osintScanImageFile" class="osint-upload-inline-btn">📤 Upload Photo</label>
+                  <div id="osintScanFilePreview" class="osint-upload-inline-chip" hidden></div>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- Engine Selection Chips -->
-          <div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">
-            <label class="osint-micro-label" style="margin:0">Engines</label>
-            <span style="font-size:0.65rem;color:var(--osint-muted)">Auto-arms on matching input</span>
-          </div>
-          <div class="osint-engine-chips">
-            <div class="osint-engine-chip active" data-engine="maigret" title="First-pass username search (top 80 sites). Enable Tookie/Sherlock only when you need a second pass."><span class="chip-dot"></span>Maigret</div>
-            <div class="osint-engine-chip" data-engine="tookie" title="Tookie-OSINT V4 — second-pass username sweep. Leave off on the first search to avoid rate limits."><span class="chip-dot"></span>🚀 Tookie-OSINT</div>
-            <div class="osint-engine-chip" data-engine="sherlock" title="Sherlock — second-pass username sweep. Leave off on the first search to avoid overlapping Maigret."><span class="chip-dot"></span>Sherlock</div>
-            <div class="osint-engine-chip" data-engine="blackbird" title="WhatsMyName fast username & email footprinting"><span class="chip-dot"></span>Blackbird</div>
-            <div class="osint-engine-chip" data-engine="spiderfoot" title="Multi-source entity correlation (email, phone, name, username)"><span class="chip-dot"></span>SpiderFoot</div>
-            <div class="osint-engine-chip" data-engine="ignorant" title="Phone → Instagram / Snapchat / Amazon registration (does not message target)"><span class="chip-dot"></span>Ignorant</div>
-            <div class="osint-engine-chip" data-engine="holehe" title="Email → registered accounts on 120+ sites including Instagram (does not notify target)"><span class="chip-dot"></span>Holehe</div>
-            <div class="osint-engine-chip" data-engine="ghunt" title="Google email → GAIA, Maps reviews, linked services. Requires ghunt login on the worker. Not a phone ping."><span class="chip-dot"></span>GHunt</div>
-            <div class="osint-engine-chip" data-engine="h8mail" title="Email → breach/dump sources. Does not email the target. Passwords are not logged."><span class="chip-dot"></span>h8mail</div>
-            <div class="osint-engine-chip" data-engine="hibf" title="License plate → public Flock LE search audit logs (Have I Been Flocked — not a live camera hit)"><span class="chip-dot"></span>HIBF</div>
-            <div class="osint-engine-chip" data-engine="toutatis" title="Instagram username → email/phone (requires INSTAGRAM_SESSION_ID)"><span class="chip-dot"></span>Toutatis</div>
-            <div class="osint-engine-chip" data-engine="instaloader" title="Instagram username → bio text, HD avatar & metrics"><span class="chip-dot"></span>Instaloader</div>
-            <div class="osint-engine-chip" data-engine="exiftool" title="Image URL → EXIF metadata, camera fingerprinting & GPS reverse geocoding"><span class="chip-dot"></span>ExifTool</div>
-          </div>
+          <!-- Step 3: Packages, Depth Preset & Visual CLI Options -->
+          <div class="osint-step-block">
+            <div class="osint-step-header" style="justify-content:space-between">
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="osint-step-num">03</span>
+                <span class="osint-step-title">Packages &amp; Scan Depth</span>
+              </div>
+              <div class="osint-chip-actions">
+                <button type="button" class="osint-mini-link" onclick="SLOSINT.autoSelectMatchingEngines()" title="Auto-arm packages matching your filled clues">Auto-Match</button>
+                <button type="button" class="osint-mini-link" onclick="SLOSINT.selectAllReadyEngines()" title="Select all available worker packages">All Ready</button>
+              </div>
+            </div>
 
-          <div class="osint-options-row">
-            <label class="osint-toggle"><input type="checkbox" id="osintDeepScan" /> Deep scan</label>
-            <label class="osint-toggle"><input type="checkbox" id="osintSecondOpinion" /> Second opinion</label>
-          </div>
+            <!-- 3-Tier Speed / Depth Preset Segmented Control -->
+            <div class="osint-depth-bar" role="group" aria-label="Scan depth preset">
+              <button type="button" class="osint-depth-btn active" data-preset="fast" onclick="SLOSINT.setScanPreset('fast')">
+                <strong>⚡ Fast</strong>
+                <span>~30s · Low noise</span>
+              </button>
+              <button type="button" class="osint-depth-btn" data-preset="standard" onclick="SLOSINT.setScanPreset('standard')">
+                <strong>🎯 Standard</strong>
+                <span>~1–2m · Balanced</span>
+              </button>
+              <button type="button" class="osint-depth-btn" data-preset="deep" onclick="SLOSINT.setScanPreset('deep')">
+                <strong>🔥 Deep Recovery</strong>
+                <span>~3–5m · Max reach</span>
+              </button>
+            </div>
 
-          <!-- CLI Parameters & Command Preview Drawer -->
-          <details class="osint-cli-drawer">
-            <summary>⚙️ CLI Flags &amp; Command Preview</summary>
-            <div class="osint-cli-drawer-body">
-              <div class="osint-form-row">
-                <div class="osint-field">
-                  <label>Maigret <code>--top-sites</code></label>
-                  <select id="osintTopSites">
+            <!-- Package Toggle Chips -->
+            <div class="osint-engine-chips">
+              <button type="button" class="osint-engine-chip active" data-engine="maigret" title="First-pass username search (top 80 sites). Enable Tookie/Sherlock for deeper sweeps."><span class="chip-dot"></span>Maigret</button>
+              <button type="button" class="osint-engine-chip" data-engine="tookie" title="Tookie-OSINT V4 — high-speed username sweep &amp; webscrape"><span class="chip-dot"></span>🚀 Tookie-OSINT</button>
+              <button type="button" class="osint-engine-chip" data-engine="sherlock" title="Sherlock — social username cross-check across 400+ sites"><span class="chip-dot"></span>Sherlock</button>
+              <button type="button" class="osint-engine-chip" data-engine="blackbird" title="WhatsMyName fast username &amp; email footprinting"><span class="chip-dot"></span>Blackbird</button>
+              <button type="button" class="osint-engine-chip" data-engine="spiderfoot" title="Multi-source entity correlation (email, phone, name, username)"><span class="chip-dot"></span>SpiderFoot</button>
+              <button type="button" class="osint-engine-chip" data-engine="ignorant" title="Phone → Instagram / Snapchat / Amazon registration (does not message target)"><span class="chip-dot"></span>Ignorant</button>
+              <button type="button" class="osint-engine-chip" data-engine="phone_intel" title="Unified Phone Intel Suite: Carrier, VoIP/Burner Risk, 5-Category Dorks, Reddit/GitHub/HudsonRock/Tellows &amp; OSM Region"><span class="chip-dot"></span>📞 Phone Intel</button>
+              <button type="button" class="osint-engine-chip" data-engine="holehe" title="Email → registered accounts on 120+ sites including Instagram (does not notify target)"><span class="chip-dot"></span>Holehe</button>
+              <button type="button" class="osint-engine-chip" data-engine="ghunt" title="Google email → GAIA, Maps reviews, linked services. Requires ghunt login on the worker."><span class="chip-dot"></span>GHunt</button>
+              <button type="button" class="osint-engine-chip" data-engine="h8mail" title="Email → breach/dump sources. Does not email the target. Passwords are not logged."><span class="chip-dot"></span>h8mail</button>
+              <button type="button" class="osint-engine-chip" data-engine="hibf" title="License plate → public Flock LE search audit logs (Have I Been Flocked)"><span class="chip-dot"></span>HIBF</button>
+              <button type="button" class="osint-engine-chip" data-engine="toutatis" title="Instagram username → email/phone (requires INSTAGRAM_SESSION_ID)"><span class="chip-dot"></span>Toutatis</button>
+              <button type="button" class="osint-engine-chip" data-engine="instaloader" title="Instagram username → bio text, HD avatar &amp; metrics"><span class="chip-dot"></span>Instaloader</button>
+              <button type="button" class="osint-engine-chip" data-engine="exiftool" title="Evidence photo → EXIF metadata, camera fingerprinting &amp; GPS reverse geocoding"><span class="chip-dot"></span>ExifTool</button>
+            </div>
+
+            <div class="osint-options-row">
+              <label class="osint-toggle"><input type="checkbox" id="osintDeepScan" /> Deep scan</label>
+              <label class="osint-toggle"><input type="checkbox" id="osintSecondOpinion" /> Cross-check all 4 username tools</label>
+              <label class="osint-toggle"><input type="checkbox" id="osintDeriveUsernames" checked /> Auto-guess handles from Name</label>
+            </div>
+
+            <!-- Visual CLI Command Controls Accordion (zero typing required) -->
+            <details class="osint-cli-drawer" id="osintCliDrawer">
+              <summary>⚙️ Terminal &amp; CLI Controls (Click-to-Configure)</summary>
+              <div class="osint-cli-drawer-body">
+                <!-- Maigret Controls -->
+                <div class="osint-cli-group">
+                  <div class="osint-cli-group-head">
+                    <strong>Maigret</strong>
+                    <code>--top-sites / --all-sites / --timeout</code>
+                  </div>
+                  <div class="osint-pill-row" data-cli-group="top_sites">
+                    <button type="button" class="osint-flag-pill active" data-val="" onclick="SLOSINT.setTopSites('')">Auto</button>
+                    <button type="button" class="osint-flag-pill" data-val="80" onclick="SLOSINT.setTopSites('80')">80 Fast</button>
+                    <button type="button" class="osint-flag-pill" data-val="250" onclick="SLOSINT.setTopSites('250')">250 Std</button>
+                    <button type="button" class="osint-flag-pill" data-val="500" onclick="SLOSINT.setTopSites('500')">500 Ext</button>
+                    <button type="button" class="osint-flag-pill" data-val="800" onclick="SLOSINT.setTopSites('800')">800 Deep</button>
+                    <button type="button" class="osint-flag-pill" data-val="all" onclick="SLOSINT.setTopSites('all')">All Sites</button>
+                  </div>
+                  <select id="osintTopSites" hidden aria-hidden="true">
                     <option value="">Auto (80 Quick / 800 Deep)</option>
-                    <option value="80">80 sites (Fast / Low noise)</option>
-                    <option value="250">250 sites (Standard)</option>
-                    <option value="500">500 sites (Extended)</option>
-                    <option value="800">800 sites (Full Sweep)</option>
+                    <option value="80">80 sites</option>
+                    <option value="250">250 sites</option>
+                    <option value="500">500 sites</option>
+                    <option value="800">800 sites</option>
+                    <option value="1500">1500 sites</option>
                   </select>
+                  <div class="osint-pill-row" style="margin-top:6px" data-cli-group="maigret_site_timeout">
+                    <span class="osint-pill-label">Timeout:</span>
+                    <button type="button" class="osint-flag-pill" data-val="8" onclick="SLOSINT.setCliOption('maigret_site_timeout', 8)">8s</button>
+                    <button type="button" class="osint-flag-pill active" data-val="12" onclick="SLOSINT.setCliOption('maigret_site_timeout', 12)">12s</button>
+                    <button type="button" class="osint-flag-pill" data-val="20" onclick="SLOSINT.setCliOption('maigret_site_timeout', 20)">20s</button>
+                  </div>
                 </div>
-                <div class="osint-field" style="justify-content:flex-end">
-                  <label class="osint-toggle" style="padding:8px 0">
-                    <input type="checkbox" id="osintDeriveUsernames" checked /> Auto-derive handles from Name
-                  </label>
-                </div>
-              </div>
-              <label class="osint-micro-label" style="margin-top:6px">Equivalent Worker CLI Execution</label>
-              <pre id="osintCliPreview" class="osint-cli-preview">maigret &lt;handle&gt; --top-sites 80 --no-recursion</pre>
-            </div>
-          </details>
 
-          <div class="osint-form-row full">
+                <!-- Tookie-OSINT Controls -->
+                <div class="osint-cli-group">
+                  <div class="osint-cli-group-head">
+                    <strong>Tookie-OSINT V4</strong>
+                    <code>-W / -t &lt;threads&gt;</code>
+                  </div>
+                  <div class="osint-pill-row" data-cli-group="tookie_threads">
+                    <button type="button" class="osint-flag-pill" id="osintFlagTookieW" onclick="SLOSINT.toggleCliOption('tookie_webscrape')">🌐 Deep Web-Scrape (-W)</button>
+                    <span class="osint-pill-label">Threads:</span>
+                    <button type="button" class="osint-flag-pill active" data-val="10" onclick="SLOSINT.setCliOption('tookie_threads', 10)">10</button>
+                    <button type="button" class="osint-flag-pill" data-val="15" onclick="SLOSINT.setCliOption('tookie_threads', 15)">15</button>
+                    <button type="button" class="osint-flag-pill" data-val="25" onclick="SLOSINT.setCliOption('tookie_threads', 25)">25</button>
+                  </div>
+                </div>
+
+                <!-- Sherlock & Blackbird Controls -->
+                <div class="osint-cli-group">
+                  <div class="osint-cli-group-head">
+                    <strong>Sherlock &amp; Blackbird</strong>
+                    <code>--timeout / --nsfw</code>
+                  </div>
+                  <div class="osint-pill-row" data-cli-group="sherlock_timeout">
+                    <span class="osint-pill-label">Sherlock:</span>
+                    <button type="button" class="osint-flag-pill active" data-val="10" onclick="SLOSINT.setCliOption('sherlock_timeout', 10)">10s</button>
+                    <button type="button" class="osint-flag-pill" data-val="15" onclick="SLOSINT.setCliOption('sherlock_timeout', 15)">15s</button>
+                    <button type="button" class="osint-flag-pill" data-val="25" onclick="SLOSINT.setCliOption('sherlock_timeout', 25)">25s</button>
+                    <button type="button" class="osint-flag-pill" id="osintFlagSherlockNsfw" onclick="SLOSINT.toggleCliOption('sherlock_nsfw')">🔞 Sherlock NSFW</button>
+                    <button type="button" class="osint-flag-pill" id="osintFlagBlackbirdNsfw" onclick="SLOSINT.toggleCliOption('blackbird_nsfw')">🔞 Blackbird NSFW</button>
+                  </div>
+                </div>
+
+                <!-- Holehe & SpiderFoot Controls -->
+                <div class="osint-cli-group">
+                  <div class="osint-cli-group-head">
+                    <strong>Holehe &amp; SpiderFoot</strong>
+                    <code>module coverage</code>
+                  </div>
+                  <div class="osint-pill-row">
+                    <button type="button" class="osint-flag-pill" id="osintFlagHoleheAll" onclick="SLOSINT.toggleCliOption('holehe_all_modules')">✉️ Holehe All 120+ Sites</button>
+                    <button type="button" class="osint-flag-pill" id="osintFlagSfDeep" onclick="SLOSINT.toggleSpiderfootProfile()">🕷️ SpiderFoot Full Graph</button>
+                  </div>
+                </div>
+
+                <!-- Live CLI Command Preview + Copy -->
+                <div class="osint-cli-preview-head">
+                  <label class="osint-micro-label" style="margin:0">Live Worker Command Execution</label>
+                  <button type="button" class="osint-mini-link" onclick="SLOSINT.copyCliCommand('osintCliPreview')">📋 Copy CLI</button>
+                </div>
+                <pre id="osintCliPreview" class="osint-cli-preview">maigret &lt;handle&gt; --top-sites 80 --no-recursion</pre>
+              </div>
+            </details>
+          </div>
+
+          <div class="osint-form-row full" style="margin-top:8px">
             <div class="osint-field">
-              <label>Notes (internal)</label>
-              <input type="text" id="osintNotes" placeholder="Optional context..." />
+              <label for="osintNotes">Case Notes (internal)</label>
+              <input type="text" id="osintNotes" placeholder="Optional recovery context (e.g. FTA warrant, vehicle color)…" />
             </div>
           </div>
 
-          <button class="osint-scan-btn" id="osintScanBtn">🔍 Run OSINT Scan</button>
+          <button type="button" class="osint-scan-btn osint-launch-cta" id="osintScanBtn">🔍 Launch Skip-Trace · 1 Package</button>
         </div>
 
         <!-- Scan History -->
         <div class="osint-card" style="flex:1">
           <div class="osint-card-title" style="display:flex;justify-content:space-between;align-items:center">
-            <span><span class="icon">📋</span> Scan History</span>
-            <button class="osint-clear-all-btn" onclick="SLOSINT.clearAllScans()" title="Clear all scan history permanently">🗑️ Clear History</button>
+            <span><span class="icon">📋</span> Recent Scans</span>
+            <button type="button" class="osint-clear-all-btn" onclick="SLOSINT.clearAllScans()" title="Clear all scan history permanently">🗑️ Clear History</button>
           </div>
           <div class="osint-reports-toolbar">
-            <input type="text" id="osintSearchInput" placeholder="Search by name..." />
+            <input type="text" id="osintSearchInput" placeholder="Filter by name…" />
             <select id="osintStatusFilter">
               <option value="">All Status</option>
               <option value="completed">Completed</option>
@@ -6105,59 +6262,256 @@
             </select>
           </div>
           <div class="osint-report-list" id="osintScanList">
-            <div class="osint-empty"><div class="empty-icon">🔍</div><div class="empty-text">No scans yet. Run your first OSINT scan.</div></div>
+            <div class="osint-empty"><div class="empty-icon">🔍</div><div class="empty-text">No scans yet. Choose a mission above or load a skip to start tracking.</div></div>
           </div>
         </div>
       </div>
 
-      <!-- Right: Detail Panel -->
+      <!-- Right: Intelligence Dossier Panel -->
       <div>
         <div class="osint-detail-panel" id="osintDetailPanel" style="display:none"></div>
-        <div id="osintDetailEmpty" class="osint-empty" style="padding:60px 20px;background:var(--osint-card);border:1px solid var(--osint-border);border-radius:10px">
+        <div id="osintDetailEmpty" class="osint-empty osint-dossier-empty">
           <div class="empty-icon">🕵️</div>
-          <div class="empty-text">Select a scan from the list or run a new scan to view intelligence results.</div>
+          <div class="empty-title">Recovery Intelligence Dossier</div>
+          <div class="empty-text">Run a mission or select a past scan to view found accounts, phone/email pivots, GPS coordinates, breach hits, and 1-click PDF/CSV case exports.</div>
+          <div class="osint-empty-tips">
+            <span>💡 Tip: Use <strong>Quick-Load Skip</strong> above to pull any active bond in 1 click.</span>
+            <span>💡 Tip: Click any discovered handle or email in results to <strong>Pivot &amp; Re-Scan</strong>.</span>
+          </div>
         </div>
       </div>
       </div><!-- end osint-main-grid -->
     </div><!-- end osintSubtabViewScan -->
 
-    <!-- Subtab 2: Engine Health & Diagnostic Hub -->
-    <div class="osint-subtab-view" id="osintSubtabViewEngines" style="display:none">
+    <!-- Subtab 2: Unified Phone Intelligence Suite (PhoneInfoga + Ignorant + phonsint + SearchPhone + PhoneIntel + SpiderFoot) -->
+    <div class="osint-subtab-view" id="osintSubtabViewPhone" role="tabpanel" aria-labelledby="osintTabBtnPhone" hidden>
+      <div class="osint-main-grid" style="grid-template-columns: minmax(360px, 430px) 1fr">
+        <!-- Left: Guided Phone Recon Builder -->
+        <div class="osint-card osint-studio-card">
+          <div class="osint-card-head-row" style="margin-bottom:10px">
+            <div class="osint-card-title" style="margin:0">📞 Phone Intelligence Suite</div>
+            <span class="osint-admin-badge" title="Strictly passive public-data checks — never sends SMS or triggers 2FA">🔇 100% Silent</span>
+          </div>
+          <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px;line-height:1.45">
+            Combines <strong>PhoneInfoga</strong>, <strong>Ignorant</strong>, <strong>phonsint</strong>, <strong>SearchPhone</strong>, <strong>PhoneIntel</strong> &amp; <strong>SpiderFoot</strong> into one point-and-click toolkit. Never texts or alerts the target.
+          </p>
+
+          <!-- Mode Switcher: Single vs Batch -->
+          <div class="osint-phone-mode-bar" role="group" aria-label="Phone scan mode">
+            <button type="button" class="osint-depth-btn active" data-phone-mode="single" onclick="SLOSINT.setPhoneMode('single')">
+              <strong>📱 Single Number</strong>
+              <span>Deep carrier, social &amp; dorks</span>
+            </button>
+            <button type="button" class="osint-depth-btn" data-phone-mode="batch" onclick="SLOSINT.setPhoneMode('batch')">
+              <strong>📋 Batch Skips (≤25)</strong>
+              <span>Screen entire bond queue</span>
+            </button>
+          </div>
+
+          <!-- Single Number Mode -->
+          <div id="osintPhoneSingleWrap">
+            <div class="osint-form-row full">
+              <div class="osint-field">
+                <label for="osintPhoneSingleInput">Phone Number</label>
+                <input type="tel" id="osintPhoneSingleInput" placeholder="+1 (239) 555-0100" autocomplete="tel" />
+              </div>
+            </div>
+            <div class="osint-form-row full">
+              <div class="osint-field">
+                <label for="osintPhoneSingleLabel">Subject Name / Label (optional)</label>
+                <input type="text" id="osintPhoneSingleLabel" placeholder="e.g. John Smith (Defendant)" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Batch Mode -->
+          <div id="osintPhoneBatchWrap" hidden>
+            <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+              <button type="button" class="osint-mini-link" onclick="SLOSINT.loadSkipPhoneBatch()" style="flex:1;min-height:34px">📋 Load Active / Forfeited Bond Phones</button>
+              <input type="file" id="osintPhoneBatchFile" class="osint-sr-only" accept=".txt,.csv" />
+              <label for="osintPhoneBatchFile" class="osint-upload-inline-btn" style="min-height:34px">📤 Upload CSV/TXT</label>
+            </div>
+            <div class="osint-field" style="margin-bottom:10px">
+              <label for="osintPhoneBatchInput">Phone List <span class="field-hint">(one per line · optional `, Name`)</span></label>
+              <textarea id="osintPhoneBatchInput" rows="5" class="osint-textarea" placeholder="+1 239-555-0100, John Smith&#10;239-555-0199, Jane Doe"></textarea>
+            </div>
+          </div>
+
+          <!-- 1-Click Presets -->
+          <div class="osint-step-block">
+            <div class="osint-step-header">
+              <span class="osint-step-num">01</span>
+              <span class="osint-step-title">Quick Presets</span>
+            </div>
+            <div class="osint-pill-row">
+              <button type="button" class="osint-flag-pill active" data-phone-preset="standard" onclick="SLOSINT.applyPhonePreset('standard')">⚡ Standard Silent Recon</button>
+              <button type="button" class="osint-flag-pill" data-phone-preset="burner" onclick="SLOSINT.applyPhonePreset('burner')">🛡️ Burner / VoIP Audit</button>
+              <button type="button" class="osint-flag-pill" data-phone-preset="deep" onclick="SLOSINT.applyPhonePreset('deep')">🔥 Full Max Recon (+SpiderFoot)</button>
+            </div>
+          </div>
+
+          <!-- Point-and-Click Intelligence Source Checkboxes -->
+          <div class="osint-step-block">
+            <div class="osint-step-header">
+              <span class="osint-step-num">02</span>
+              <span class="osint-step-title">Checks to Run (Click to Toggle)</span>
+            </div>
+            <div class="osint-check-grid">
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkCarrier" checked />
+                <span><strong>Carrier &amp; Burner/VoIP Risk</strong><small>PhoneInfoga + Veriphone/Numverify</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkIgnorant" checked />
+                <span><strong>Silent Social Checks</strong><small>Ignorant (IG, Snap, Amazon · no SMS)</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkDorks" checked />
+                <span><strong>5-Category Search Dorks</strong><small>Google, DDG, Bing, People &amp; Burner</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkGeo" checked />
+                <span><strong>OpenStreetMap Region Map</strong><small>PhoneIntel area-code map pin</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkReddit" checked />
+                <span><strong>Reddit Public Mentions</strong><small>SearchPhone forum scan</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkGithub" checked />
+                <span><strong>GitHub Public Mentions</strong><small>SearchPhone code/issue scan</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkHudsonRock" checked />
+                <span><strong>Hudson Rock Infostealer</strong><small>SearchPhone breach log check</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkReputation" checked />
+                <span><strong>Tellows / SpamCalls Score</strong><small>PhoneIntel spam &amp; caller ID</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkSpiderfoot" />
+                <span><strong>SpiderFoot Correlation</strong><small>Broader entity graph (slower)</small></span>
+              </label>
+              <label class="osint-check-card">
+                <input type="checkbox" id="piChkSerpApi" />
+                <span><strong>SerpAPI Live Web Search</strong><small>Requires SERPAPI_KEY in .env</small></span>
+              </label>
+            </div>
+
+            <!-- Ignorant Platform Selector Pills -->
+            <div class="osint-pill-row" style="margin-top:8px">
+              <span class="osint-pill-label">Ignorant Platforms:</span>
+              <button type="button" class="osint-flag-pill active" data-ig-plat="instagram" onclick="SLOSINT.toggleIgnorantPlatform('instagram')">📸 Instagram</button>
+              <button type="button" class="osint-flag-pill active" data-ig-plat="snapchat" onclick="SLOSINT.toggleIgnorantPlatform('snapchat')">👻 Snapchat</button>
+              <button type="button" class="osint-flag-pill active" data-ig-plat="amazon" onclick="SLOSINT.toggleIgnorantPlatform('amazon')">📦 Amazon</button>
+            </div>
+          </div>
+
+          <button type="button" class="osint-scan-btn osint-launch-cta" id="osintPhoneRunBtn" onclick="SLOSINT.runPhoneSuite()" style="margin-top:8px">📞 Run Phone Intelligence</button>
+        </div>
+
+        <!-- Right: Interactive Map + Results + Export -->
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <!-- KPI + Export Bar -->
+          <div class="osint-card" id="osintPhoneSummaryBar" style="display:none;padding:14px 16px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div class="osint-kpi-grid" id="osintPhoneKpis" style="margin:0;flex:1;min-width:260px"></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="osint-mini-link" onclick="SLOSINT.exportPhoneResultsCSV()">📄 Export CSV</button>
+                <button type="button" class="osint-mini-link" onclick="SLOSINT.exportPhoneResultsJSON()">📦 Export JSON</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- OpenStreetMap Interactive Region Map (PhoneIntel) -->
+          <div class="osint-card" id="osintPhoneMapCard" style="display:none;padding:14px">
+            <div class="osint-card-head-row" style="margin-bottom:8px">
+              <div class="osint-card-title" style="margin:0">🗺️ OpenStreetMap Area-Code &amp; Carrier Regions</div>
+              <span style="font-size:0.66rem;color:var(--osint-muted)">Approximate carrier/area-code region (not live GPS)</span>
+            </div>
+            <div id="osintPhoneMap" class="osint-phone-map"></div>
+          </div>
+
+          <!-- Results Container -->
+          <div class="osint-card" style="flex:1">
+            <div id="osintPhoneResults" role="status" aria-live="polite">
+              <div class="osint-empty osint-dossier-empty" style="border:none;background:transparent;padding:48px 16px">
+                <div class="empty-icon">📞</div>
+                <div class="empty-title">Unified Phone Intelligence Suite</div>
+                <div class="empty-text">Enter a phone number on the left — or switch to <strong>Batch Skips</strong> and click <strong>Load Active / Forfeited Bond Phones</strong> — to check VoIP/burner risk, silent social registrations, public mentions, reputation scores, clickable dorks, and map regions.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div><!-- end osintSubtabViewPhone -->
+
+    <!-- Subtab 3: Visual Package Launcher & Interactive Single-Tool Runner -->
+    <div class="osint-subtab-view" id="osintSubtabViewEngines" role="tabpanel" aria-labelledby="osintTabBtnEngines" hidden>
+      <!-- Package Launcher Grid -->
       <div class="osint-card" style="margin-bottom:16px">
-        <div class="osint-card-title">🧰 Engine Health &amp; Diagnostic Matrix</div>
-        <p style="font-size:0.75rem;color:var(--osint-muted);margin:0 0 16px">Real-time operational status of all 13 OSINT worker engines + Trape Skip-Trace lure on Hetzner VPS (<code>osint-worker</code>).</p>
+        <div class="osint-card-head-row" style="margin-bottom:12px">
+          <div>
+            <div class="osint-card-title" style="margin-bottom:4px">🧰 Package Launcher — All 14 OSINT Tools + Location Lure</div>
+            <p style="font-size:0.74rem;color:var(--osint-muted);margin:0">Click <strong>▶ Run Tool</strong> on any package below to launch it immediately with point-and-click CLI controls.</p>
+          </div>
+          <button type="button" class="osint-ghost-btn" onclick="SLOSINT.refreshHealth()">🔄 Refresh Status</button>
+        </div>
+
+        <!-- Category Filter Bar -->
+        <div class="osint-pkg-filters" role="group" aria-label="Filter OSINT packages by clue type">
+          <button type="button" class="osint-pkg-filter-btn active" data-cat="all" onclick="SLOSINT.setPackageFilter('all')">All Tools (15)</button>
+          <button type="button" class="osint-pkg-filter-btn" data-cat="username" onclick="SLOSINT.setPackageFilter('username')">👤 Username &amp; Social</button>
+          <button type="button" class="osint-pkg-filter-btn" data-cat="email" onclick="SLOSINT.setPackageFilter('email')">✉️ Email &amp; Breaches</button>
+          <button type="button" class="osint-pkg-filter-btn" data-cat="phone" onclick="SLOSINT.setPackageFilter('phone')">📱 Phone &amp; Entity</button>
+          <button type="button" class="osint-pkg-filter-btn" data-cat="plate" onclick="SLOSINT.setPackageFilter('plate')">🚗 License Plate</button>
+          <button type="button" class="osint-pkg-filter-btn" data-cat="media" onclick="SLOSINT.setPackageFilter('media')">📸 Photo &amp; Location</button>
+        </div>
+
         <div class="osint-engine-matrix" id="osintEngineMatrix">
-          <div class="osint-empty"><div class="empty-icon">⚙️</div><div class="empty-text">Loading engine diagnostics...</div></div>
+          <div class="osint-empty"><span class="osint-spinner" aria-hidden="true"></span><div class="empty-text" style="margin-top:8px">Probing worker packages…</div></div>
         </div>
       </div>
 
-      <!-- Quick Single-Engine Test Tool -->
-      <div class="osint-card">
-        <div class="osint-card-title">🧪 Single-Engine Quick Test</div>
+      <!-- Interactive Single-Package Runner (with Visual CLI Controls) -->
+      <div class="osint-card osint-runner-card" id="osintQuickRunnerCard">
+        <div class="osint-card-head-row" style="margin-bottom:10px">
+          <div class="osint-card-title" style="margin:0">⚡ Interactive Single-Package Runner</div>
+          <button type="button" class="osint-mini-link" onclick="SLOSINT.copyCliCommand('osintTestCliPreview')">📋 Copy CLI</button>
+        </div>
+
+        <div id="osintTestEngineHelp" class="osint-runner-help">
+          Select any package above or from the dropdown, enter your clue (or upload an image for ExifTool), adjust optional CLI flags, and click Run.
+        </div>
+
         <div class="osint-form-row">
           <div class="osint-field">
-            <label for="osintTestEngineSelect">Engine</label>
+            <label for="osintTestEngineSelect">Package / Engine</label>
             <select id="osintTestEngineSelect" name="engine" onchange="SLOSINT.onTestEngineChange()">
-              <option value="tookie">🚀 Tookie-OSINT V4 (Username Sweep)</option>
-              <option value="sherlock">🔎 Sherlock (Username Cross-Check)</option>
-              <option value="maigret">🕵️ Maigret (Deep Username + Bio)</option>
-              <option value="blackbird">🐦 Blackbird (Username / Email)</option>
-              <option value="spiderfoot">🕷️ SpiderFoot (Entity Correlation)</option>
-              <option value="ignorant">📱 Ignorant (Phone Check)</option>
-              <option value="holehe">✉️ Holehe (Email Check)</option>
-              <option value="ghunt">🔎 GHunt (Google Maps / GAIA)</option>
-              <option value="h8mail">🕳️ h8mail (Breach / Dump Hunt)</option>
-              <option value="hibf">🚘 HIBF (Flock Plate Audit)</option>
-              <option value="toutatis">📸 Toutatis (IG Email / Phone)</option>
-              <option value="instaloader">🖼️ Instaloader (IG Bio / Avatar)</option>
-              <option value="exiftool">🔍 ExifTool (Image EXIF / GPS)</option>
+              <option value="tookie">🚀 Tookie-OSINT V4 — Fast Username Sweep</option>
+              <option value="sherlock">🔎 Sherlock — 400+ Social Sites</option>
+              <option value="maigret">🕵️ Maigret — Deep Username + Bio</option>
+              <option value="blackbird">🐦 Blackbird — Username or Email</option>
+              <option value="spiderfoot">🕷️ SpiderFoot — Multi-Source Graph</option>
+              <option value="ignorant">📱 Ignorant — Passive Phone Check</option>
+              <option value="phone_intel">📞 Phone Intel Suite — Carrier, Burner, Dorks, Mentions &amp; Map</option>
+              <option value="holehe">✉️ Holehe — 120+ Email Logins</option>
+              <option value="ghunt">🔎 GHunt — Google Maps &amp; GAIA</option>
+              <option value="h8mail">🕳️ h8mail — Data Breach Lookup</option>
+              <option value="hibf">🚘 HIBF — Flock Plate Audit</option>
+              <option value="toutatis">📸 Toutatis — IG Email &amp; Phone</option>
+              <option value="instaloader">🖼️ Instaloader — IG Bio &amp; HD Avatar</option>
+              <option value="exiftool">🔍 ExifTool — Photo EXIF &amp; GPS</option>
             </select>
           </div>
           <div class="osint-field">
-            <label for="osintTestTargetInput" id="osintTestTargetLabel">Test Input Target (Username / Phone / Image URL)</label>
+            <label for="osintTestTargetInput" id="osintTestTargetLabel">Target Clue (Username / Phone / Email / Plate)</label>
             <input type="text" id="osintTestTargetInput" name="target" placeholder="e.g. jsmith239 or +12395550100" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
         </div>
+
+        <!-- ExifTool Upload Dropzone (shown automatically when ExifTool is selected) -->
         <div id="osintTestImageUploadWrap" class="osint-upload-wrap" hidden>
           <div class="osint-upload-dropzone" id="osintTestDropzone">
             <input type="file" id="osintTestImageFile" name="exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
@@ -6165,25 +6519,32 @@
               <span class="osint-upload-icon" aria-hidden="true">📤</span>
               <span class="osint-upload-copy">
                 <strong>Upload Evidence Image for ExifTool</strong>
-                <span>Click to browse or drag &amp; drop (JPG, PNG, HEIC, WebP, TIFF, RAW, PDF, MP4 · max 20 MB)</span>
+                <span>Click to browse, drag &amp; drop, or press Cmd/Ctrl+V to paste (JPG, PNG, HEIC, WebP, TIFF, RAW, PDF, MP4 · max 20 MB)</span>
               </span>
             </label>
             <div id="osintTestFilePreview" class="osint-upload-preview" hidden></div>
           </div>
           <div class="osint-upload-hint">Upload a photo directly, or paste a direct HTTP/HTTPS image URL in the field above.</div>
         </div>
-        <button type="button" class="osint-scan-btn" id="osintTestRunBtn" onclick="SLOSINT.runSingleEngineTest()" style="margin-top:8px">⚡ Run Single Engine Diagnostic</button>
-        <div id="osintTestResultBox" role="status" aria-live="polite" style="margin-top:12px;display:none;background:var(--osint-bg);border:1px solid var(--osint-border);padding:12px;border-radius:6px;font-family:monospace;font-size:0.72rem;color:var(--osint-text);max-height:540px;overflow-y:auto"></div>
+
+        <!-- Dynamic Tool-Specific Clickable CLI Option Pills -->
+        <div id="osintTestCliOptions" class="osint-runner-cli-opts"></div>
+
+        <!-- Live CLI Preview for Selected Tool -->
+        <pre id="osintTestCliPreview" class="osint-cli-preview" style="margin-top:8px">python brib.py -u &lt;handle&gt; -o json -t 10</pre>
+
+        <button type="button" class="osint-scan-btn osint-launch-cta" id="osintTestRunBtn" onclick="SLOSINT.runSingleEngineTest()" style="margin-top:10px">⚡ Run Selected Package</button>
+        <div id="osintTestResultBox" role="status" aria-live="polite" class="osint-runner-output" style="display:none"></div>
       </div>
     </div><!-- end osintSubtabViewEngines -->
 
-    <!-- Subtab 3: Geo & Media EXIF View -->
-    <div class="osint-subtab-view" id="osintSubtabViewGeo" style="display:none">
-      <div class="osint-main-grid" style="grid-template-columns: 380px 1fr">
+    <!-- Subtab 3: Photo EXIF & GPS Map -->
+    <div class="osint-subtab-view" id="osintSubtabViewGeo" role="tabpanel" aria-labelledby="osintTabBtnGeo" hidden>
+      <div class="osint-main-grid" style="grid-template-columns: minmax(320px, 420px) 1fr">
         <!-- Left: Image EXIF Inspector -->
         <div class="osint-card">
-          <div class="osint-card-title">🔍 Image EXIF Metadata &amp; GPS Extractor</div>
-          <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px">Upload an evidence photo or enter a direct image URL to extract camera fingerprints, timestamps, software, and GPS coordinates via ExifTool.</p>
+          <div class="osint-card-title">📸 Photo EXIF &amp; GPS Extractor</div>
+          <p style="font-size:0.74rem;color:var(--osint-muted);margin:0 0 12px">Upload, drag-and-drop, or paste (`Cmd/Ctrl+V`) an evidence photo — or enter a direct image URL — to extract camera fingerprints, timestamps, editing software, and GPS coordinates.</p>
           <div class="osint-upload-wrap" style="margin-bottom:12px">
             <div class="osint-upload-dropzone" id="osintExifDropzone">
               <input type="file" id="osintExifImageFile" name="geo_exif_file" class="osint-sr-only" accept="image/*,.heic,.heif,.dng,.cr2,.nef,.arw,.tif,.tiff,.pdf,.mp4,.mov" />
@@ -6191,43 +6552,43 @@
                 <span class="osint-upload-icon" aria-hidden="true">📤</span>
                 <span class="osint-upload-copy">
                   <strong>Upload Image File</strong>
-                  <span>Click or drag &amp; drop (JPG, PNG, HEIC, WebP, TIFF, RAW · max 20 MB)</span>
+                  <span>Click, drag &amp; drop, or paste (JPG, PNG, HEIC, WebP, TIFF, RAW · max 20 MB)</span>
                 </span>
               </label>
               <div id="osintExifFilePreview" class="osint-upload-preview" hidden></div>
             </div>
           </div>
           <div class="osint-field" style="margin-bottom:12px">
-            <label for="osintExifUrlInput">Or Image URL</label>
+            <label for="osintExifUrlInput">Or Direct Image URL</label>
             <input type="url" id="osintExifUrlInput" name="exif_url" placeholder="https://example.com/photo.jpg" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
-          <button type="button" class="osint-scan-btn" id="osintExifAnalyzeBtn" onclick="SLOSINT.analyzeExifUrl()">📸 Analyze EXIF Metadata</button>
+          <button type="button" class="osint-scan-btn osint-launch-cta" id="osintExifAnalyzeBtn" onclick="SLOSINT.analyzeExifUrl()">📸 Extract EXIF &amp; GPS</button>
           <div id="osintExifOutput" role="status" aria-live="polite" style="margin-top:14px;display:none"></div>
         </div>
 
-        <!-- Right: Geo-Points Grid -->
+        <!-- Right: Aggregated Geo-Points -->
         <div class="osint-card">
           <div class="osint-card-title">🗺️ Discovered Geolocation Points</div>
-          <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 12px">Aggregated GPS coordinates, location tags, and EXIF coordinates across all subject scans.</p>
+          <p style="font-size:0.74rem;color:var(--osint-muted);margin:0 0 12px">Every GPS coordinate and reverse-geocoded street address extracted across uploaded photos and subject scans.</p>
           <div id="osintGeoPointsList">
-            <div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No geolocation points discovered yet. Run a scan with image/EXIF or Snoop to populate.</div></div>
+            <div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No geolocation points discovered yet. Upload a GPS-tagged photo or run a scan to populate.</div></div>
           </div>
         </div>
       </div>
     </div><!-- end osintSubtabViewGeo -->
 
-    <!-- Subtab 4: Trape Skip-Trace View -->
-    <div class="osint-subtab-view" id="osintSubtabViewTrape" style="display:none">
+    <!-- Subtab 4: Location Lure (Trape) -->
+    <div class="osint-subtab-view" id="osintSubtabViewTrape" role="tabpanel" aria-labelledby="osintTabBtnTrape" hidden>
       <div class="osint-card">
-        <div class="osint-card-title">🎯 Trape Skip-Trace &amp; iMessage Location Lures</div>
-        <p style="font-size:0.73rem;color:var(--osint-muted);margin:0 0 16px">Generate targeted lure links and dispatch them directly via BlueBubbles iMessage to capture real-time target IP, device telemetry, and geolocation.</p>
+        <div class="osint-card-title">📍 Trape Location Lures &amp; iMessage Dispatch</div>
+        <p style="font-size:0.74rem;color:var(--osint-muted);margin:0 0 16px">Generate a tracked Shamrock verification link and optionally dispatch via BlueBubbles iMessage to capture real-time IP, device telemetry, and geolocation when clicked.</p>
         <div class="osint-form-row">
           <div class="osint-field">
-            <label>Subject ID / Name</label>
-            <input type="text" id="trapeSubjectId" placeholder="Defendant Name or MongoDB ObjectId" />
+            <label for="trapeSubjectId">Subject Name / ID</label>
+            <input type="text" id="trapeSubjectId" placeholder="Defendant Name or Bond ID" />
           </div>
           <div class="osint-field">
-            <label>Subject Type</label>
+            <label for="trapeSubjectType">Subject Type</label>
             <select id="trapeSubjectType">
               <option value="defendant">Defendant</option>
               <option value="indemnitor">Indemnitor</option>
@@ -6236,28 +6597,28 @@
         </div>
         <div class="osint-form-row">
           <div class="osint-field">
-            <label>Subject Phone Number (for iMessage dispatch)</label>
+            <label for="trapeSubjectPhone">Subject Phone Number (for BlueBubbles iMessage)</label>
             <input type="tel" id="trapeSubjectPhone" placeholder="+1 239-555-0100" />
           </div>
           <div class="osint-field">
-            <label>Lure Page Template</label>
+            <label for="trapeLureTemplateSelect">Redirect Page Template</label>
             <select id="trapeLureTemplateSelect" onchange="SLOSINT.onTrapeLureTemplateChange()">
               <option value="https://shamrockbailbonds.biz/court-notice">⚖️ Court Date Appearance Confirmation</option>
               <option value="https://shamrockbailbonds.biz/client-portal">🍀 Bail Bond Paperwork Sign-off Portal</option>
               <option value="https://shamrockbailbonds.biz/verify-checkin">📍 Weekly GPS Verification Check-in</option>
-              <option value="custom">🔗 Custom URL...</option>
+              <option value="custom">🔗 Custom Redirect URL…</option>
             </select>
           </div>
         </div>
         <div class="osint-form-row full" id="trapeCustomUrlRow" style="display:none">
           <div class="osint-field">
-            <label>Custom Lure URL</label>
-            <input type="text" id="trapeLureUrl" value="https://shamrockbailbonds.biz/court-notice" />
+            <label for="trapeLureUrl">Custom Redirect URL</label>
+            <input type="url" id="trapeLureUrl" value="https://shamrockbailbonds.biz/court-notice" />
           </div>
         </div>
         <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
-          <button class="osint-scan-btn" onclick="SLOSINT.createTrapeSession(false)" style="flex:1;min-width:200px">🔗 Generate Trape Lure Link</button>
-          <button class="osint-scan-btn" onclick="SLOSINT.createTrapeSession(true)" style="flex:1;min-width:200px;background:linear-gradient(135deg, #0284c7, #2563eb);border-color:#3b82f6">📱 Generate &amp; Send via iMessage</button>
+          <button type="button" class="osint-scan-btn osint-launch-cta" onclick="SLOSINT.createTrapeSession(false)" style="flex:1;min-width:220px">🔗 Generate Tracking Link</button>
+          <button type="button" class="osint-scan-btn" onclick="SLOSINT.createTrapeSession(true)" style="flex:1;min-width:220px;background:linear-gradient(135deg, #0284c7, #2563eb)">📱 Generate &amp; Send via iMessage</button>
         </div>
         <div id="trapeSessionList" style="margin-top:20px"></div>
       </div>
@@ -6678,7 +7039,7 @@
 <script defer src="/sl-social.js?v=2"></script>
 <script defer src="/sl-enrichment.js?v=1"></script>
 <script defer src="/sl-tasks.js?v=3"></script>
-<script defer src="/sl-osint.js?v=12"></script>
+<script defer src="/sl-osint.js?v=14"></script>
 <script defer src="/sl-palantir.js?v=6"></script>
 <script defer src="/sl-alpr.js?v=3"></script>
 <script defer src="/sl-paperwork.js?v=6"></script>

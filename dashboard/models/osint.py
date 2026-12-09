@@ -33,6 +33,7 @@ class EngineType(str, Enum):
     toutatis = "toutatis"
     instaloader = "instaloader"
     exiftool = "exiftool"
+    phone_intel = "phone_intel"
     ghunt = "ghunt"
     h8mail = "h8mail"
 
@@ -81,6 +82,63 @@ class EntityType(str, Enum):
 
 
 # ── Request Models ────────────────────────────────────────────────────────────
+
+class OSINTCliOptions(BaseModel):
+    """Typed, safe CLI flags exposed as visual buttons/toggles in the OSINT Workstation."""
+
+    maigret_site_timeout: Optional[int] = Field(
+        None, ge=5, le=30, description="Maigret per-site timeout in seconds (--timeout)"
+    )
+    maigret_all_sites: bool = Field(
+        False, description="Run Maigret across all supported sites (--all-sites)"
+    )
+    tookie_webscrape: Optional[bool] = Field(
+        None, description="Enable Tookie-OSINT deep web-scraping (-W)"
+    )
+    tookie_threads: Optional[int] = Field(
+        None, ge=4, le=30, description="Tookie-OSINT concurrency threads (-t)"
+    )
+    sherlock_timeout: Optional[int] = Field(
+        None, ge=5, le=30, description="Sherlock per-site timeout in seconds (--timeout)"
+    )
+    sherlock_nsfw: bool = Field(
+        False, description="Include NSFW sites in Sherlock scan (--nsfw)"
+    )
+    blackbird_nsfw: bool = Field(
+        False, description="Include NSFW sites in Blackbird scan (omits --no-nsfw)"
+    )
+    holehe_all_modules: Optional[bool] = Field(
+        None, description="Run Holehe across all 120+ modules instead of quick 35-site set"
+    )
+    spiderfoot_profile: Optional[str] = Field(
+        None, description="SpiderFoot scan depth: 'passive' or 'deep'"
+    )
+    ignorant_platforms: Optional[List[str]] = Field(
+        None, description="Specific Ignorant platforms to check (instagram, snapchat, amazon)"
+    )
+    phone_intel_options: Optional[Dict[str, Any]] = Field(
+        None, description="Per-source checkboxes for the unified phone_intel suite"
+    )
+
+
+class PhoneReconItem(BaseModel):
+    phone: str = Field(..., min_length=5, max_length=40)
+    label: Optional[str] = Field(None, max_length=120)
+    subject_id: Optional[str] = Field(None, max_length=120)
+    county: Optional[str] = Field(None, max_length=80)
+    status: Optional[str] = Field(None, max_length=40)
+
+
+class PhoneReconRequest(BaseModel):
+    """Run unified passive phone intelligence on 1 to 25 numbers."""
+    items: List[PhoneReconItem] = Field(..., min_length=1, max_length=25)
+    run_phone_intel: bool = True
+    run_ignorant: bool = True
+    ignorant_platforms: Optional[List[str]] = None
+    run_spiderfoot: bool = False
+    spiderfoot_deep: bool = False
+    phone_intel_options: Optional[Dict[str, Any]] = None
+
 
 class OSINTScanRequest(BaseModel):
     """Initiate a multi-engine OSINT scan for a subject."""
@@ -150,6 +208,10 @@ class OSINTScanRequest(BaseModel):
     derive_usernames: bool = Field(
         True,
         description="Auto-derive candidate handles from Full Legal Name when usernames are omitted",
+    )
+    cli_options: Optional[OSINTCliOptions] = Field(
+        None,
+        description="Optional per-engine CLI flag overrides exposed as visual UI controls",
     )
     notes: Optional[str] = Field(None, description="Admin notes for this scan request")
 

@@ -30,6 +30,7 @@ Endpoints:
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import os
 import re
@@ -43,7 +44,9 @@ from dashboard.auth.pin_middleware import session_is_admin
 from dashboard.models.osint import (
     EngineType,
     FindingRelevanceUpdate,
+    OSINTCliOptions,
     OSINTScanRequest,
+    PhoneReconRequest,
     SubjectType,
     TrapeSessionRequest,
 )
@@ -130,6 +133,62 @@ async def osint_status(
     tools["queue"] = queue_info
     tools["admin_key_configured"] = bool(OSINT_ADMIN_KEY)
     return tools
+
+
+@router.get("/subject-lookup", summary="Quick-load skip / active bond / defendant / indemnitor into OSINT")
+async def osint_subject_lookup(
+    request: Request,
+    q: str = Query("", min_length=0, max_length=120),
+    limit: int = Query(8, ge=1, le=20),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """Admin-only subject search to 1-click populate OSINT Skip-Trace and Trape forms."""
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    results = await svc.lookup_subjects(q, limit=limit)
+    return {"results": results, "count": len(results)}
+
+
+@router.get("/phone/skip-batch", summary="Load prioritized skip / active bond phone numbers for batch recon")
+async def osint_phone_skip_batch(
+    request: Request,
+    limit: int = Query(20, ge=1, le=25),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """Admin-only loader returning active/alert/forfeited bond phone numbers for 1-click batch recon."""
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    items = await svc.get_skip_phone_batch(limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/phone/recon", summary="Run unified passive Phone Intelligence Suite (single or batch)")
+async def osint_phone_recon(
+    body: PhoneReconRequest,
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
+):
+    """
+    Execute unified passive phone recon (PhoneInfoga + PhoneIntel + SearchPhone +
+    phonsint silent checks + Ignorant + optional SpiderFoot) on 1 to 25 numbers.
+    Never sends SMS or triggers 2FA.
+    """
+    _require_admin(request, x_admin_key, x_admin_token)
+    svc = get_osint_service()
+    probe = svc.probe_tools()
+    if not probe.get("ready_for_scans"):
+        raise HTTPException(
+            status_code=503,
+            detail="OSINT worker not ready for phone recon (ready_for_scans=false).",
+        )
+    try:
+        return await svc.run_phone_batch(body.model_dump(), actor="admin")
+    except Exception as exc:
+        log.error("Phone recon failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail=f"Phone recon failed: {exc}") from exc
 
 
 @router.post("/ghunt/login", summary="Save GHunt Companion session onto the OSINT worker")
@@ -222,6 +281,7 @@ async def initiate_scan_with_image_upload(
     second_opinion: bool = Form(False),
     top_sites: Optional[int] = Form(None),
     derive_usernames: bool = Form(True),
+    cli_options_json: Optional[str] = Form(None),
     notes: Optional[str] = Form(None),
     x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
     x_admin_token: Optional[str] = Header(None, alias="X-Admin-Token"),
@@ -265,6 +325,14 @@ async def initiate_scan_with_image_upload(
         parsed_engines.append(EngineType.exiftool)
 
     parsed_usernames = [u.strip() for u in (usernames or "").split(",") if u.strip()]
+    parsed_cli_opts = None
+    if cli_options_json and cli_options_json.strip():
+        try:
+            raw_opts = json.loads(cli_options_json)
+            if isinstance(raw_opts, dict):
+                parsed_cli_opts = OSINTCliOptions(**raw_opts)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid cli_options_json: {exc}") from exc
 
     scan_req = OSINTScanRequest(
         subject_type=subj_type_enum,
@@ -281,6 +349,7 @@ async def initiate_scan_with_image_upload(
         second_opinion=second_opinion,
         top_sites=top_sites,
         derive_usernames=derive_usernames,
+        cli_options=parsed_cli_opts,
         notes=(notes or "").strip() or f"Uploaded image EXIF analysis ({safe_name})",
     )
 
