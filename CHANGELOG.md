@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-09 (OSINT worker dependency isolation)
+
+### Fixed
+- **OSINT worker dependencies (`osint-worker/Dockerfile`, `osint-worker/requirements.txt`, `osint-worker/runners.py`):** Maigret 0.6.7, GHunt 2.3.4, Selenium 4.54.0 (Tookie), SpiderFoot, and Blackbird each install into their own virtualenv. The application interpreter no longer mixes `lxml` 4.9 with Maigret's `lxml>=6`, GHunt's `httpx<0.28`, or Selenium's `certifi`/`urllib3` pins. `pip check` on the app interpreter, and on the Maigret, GHunt, and Tookie/Selenium venvs, fails the image when it is not clean. `ghunt` and `maigret` stay on `PATH`. GHunt login runs inside the GHunt venv and still writes `creds.m` under the worker home. Tookie, SpiderFoot, and Blackbird launch with their own Pythons.
+
+### Tests
+- `tests/test_osint_worker_deps.py` (registered in CI). The `osint-worker-deps` CI job installs the app requirements and the three isolated tool sets and runs `pip check`.
+
 ## [Unreleased] — 2026-12-09 (Ignorant subprocess)
 
 ### Changed

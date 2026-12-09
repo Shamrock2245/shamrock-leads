@@ -14,7 +14,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/home/appuser \
     BLACKBIRD_DIR=/opt/blackbird \
     MAIGRET_PATH=/usr/local/bin/maigret \
+    MAIGRET_PYTHON=/opt/venvs/maigret/bin/python \
+    GHUNT_PYTHON=/opt/venvs/ghunt/bin/python \
     TOOKIE_PATH=/opt/tookie-osint/brib.py \
+    TOOKIE_PYTHON=/opt/venvs/tookie/bin/python \
+    SPIDERFOOT_PYTHON=/opt/venvs/spiderfoot/bin/python \
+    BLACKBIRD_PYTHON=/opt/venvs/blackbird/bin/python \
     SHERLOCK_PATH=/usr/local/bin/sherlock
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,26 +29,38 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY osint-worker/requirements.txt /app/requirements.txt
-# requirements.txt includes ignorant + holehe + toutatis (+ httpx/trio/phonenumbers/…)
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# App interpreter only. Maigret (lxml>=6), GHunt (httpx<0.28), Selenium 4.54
+# (certifi/urllib3), SpiderFoot (lxml<5), and Blackbird (pillow/rich/certifi)
+# each get their own venv so `pip check` here stays clean.
+RUN pip install --no-cache-dir -r /app/requirements.txt \
+    && pip check
 
-# ── Maigret ───────────────────────────────────────────────────────────
-RUN pip install --no-cache-dir maigret \
-    || echo "WARNING: maigret install failed"
+# ── Maigret 0.6.7 (own venv: lxml>=6) ─────────────────────────────────
+RUN python -m venv /opt/venvs/maigret \
+    && /opt/venvs/maigret/bin/pip install --no-cache-dir "maigret==0.6.7" \
+    && /opt/venvs/maigret/bin/pip check \
+    && ln -sfn /opt/venvs/maigret/bin/maigret /usr/local/bin/maigret \
+    && /opt/venvs/maigret/bin/python -c "import lxml.etree, maigret; assert lxml.etree.LXML_VERSION >= (6, 0, 0), lxml.etree.LXML_VERSION"
 
-# ── Tookie-OSINT ──────────────────────────────────────────────────────
+# ── Tookie-OSINT + Selenium 4.54 (own venv: certifi/urllib3) ──────────
+# brib.py imports selenium. Pin the version that the shared env rejected.
 RUN git clone --depth 1 https://github.com/alfredredbird/tookie-osint /opt/tookie-osint \
-    && (pip install --no-cache-dir -r /opt/tookie-osint/requirements.txt || true) \
-    || echo "WARNING: tookie-osint install failed"
+    && python -m venv /opt/venvs/tookie \
+    && /opt/venvs/tookie/bin/pip install --no-cache-dir -r /opt/tookie-osint/requirements.txt "selenium==4.54.0" \
+    && /opt/venvs/tookie/bin/pip check \
+    && /opt/venvs/tookie/bin/python -c "import selenium; assert selenium.__version__.startswith('4.54.'), selenium.__version__"
 
-# ── Sherlock ──────────────────────────────────────────────────────────
+# ── Sherlock (compatible with the app interpreter) ────────────────────
 RUN pip install --no-cache-dir sherlock-project \
+    && pip check \
     || echo "WARNING: sherlock install failed"
 
-# ── SpiderFoot ────────────────────────────────────────────────────────
+# ── SpiderFoot (own venv: lxml<5). Best-effort; never touches the app env.
 RUN git clone --depth 1 https://github.com/smicallef/spiderfoot /opt/spiderfoot \
-    && pip install --no-cache-dir -r /opt/spiderfoot/requirements.txt \
+    && python -m venv /opt/venvs/spiderfoot \
+    && /opt/venvs/spiderfoot/bin/pip install --no-cache-dir -r /opt/spiderfoot/requirements.txt \
     && chmod +x /opt/spiderfoot/sf.py \
+    && /opt/venvs/spiderfoot/bin/pip check \
     || echo "WARNING: spiderfoot install failed"
 
 # ── Ignorant 1.2 (GPL-3) — console script only, not imported by application code ──
@@ -91,57 +108,81 @@ RUN pip install --no-cache-dir "toutatis>=1.31" phonenumbers pycountry \
 RUN pip install --no-cache-dir instaloader \
     && python -c "import instaloader"
 
-# ── GHunt (Google account OSINT) — package required; runtime needs `ghunt login` ──
-# ghunt 2.2.1–2.3.4 Require-Dist httpx[http2]<0.28 (2.3.0 and 2.3.1 were never
-# published). A joint pin with httpx>=0.28.1 is ResolutionImpossible and failed
-# the Hetzner image build. GHunt only subclasses httpx.AsyncClient. Install the
-# 2.3.4 wheel without that cap, then its other deps, and keep httpx[http2]>=0.28.1.
-RUN pip install --no-cache-dir --no-deps "ghunt==2.3.4" \
-    && python -c "import importlib.metadata as md,subprocess,sys; reqs=[raw.split(';',1)[0].strip() for raw in (md.requires('ghunt') or []) if not raw.split(';',1)[0].strip().lower().startswith('httpx')]; reqs.append('httpx[http2]>=0.28.1'); subprocess.check_call([sys.executable,'-m','pip','install','--no-cache-dir',*reqs])" \
-    && python -c "import ghunt, httpx; parts=tuple(int(p) for p in httpx.__version__.split('.')[:2]); assert parts>=(0,28), httpx.__version__"
+# ── GHunt 2.3.4 (own venv: httpx<0.28, pillow<11, rich<14) ────────────
+# Login and `ghunt email` run with this interpreter. creds.m stays under HOME.
+RUN python -m venv /opt/venvs/ghunt \
+    && /opt/venvs/ghunt/bin/pip install --no-cache-dir "ghunt==2.3.4" \
+    && /opt/venvs/ghunt/bin/pip check \
+    && ln -sfn /opt/venvs/ghunt/bin/ghunt /usr/local/bin/ghunt \
+    && /opt/venvs/ghunt/bin/python -c "import ghunt, httpx; parts=tuple(int(p) for p in httpx.__version__.split('.')[:2]); assert parts < (0, 28), httpx.__version__"
 
 # ── h8mail (email breach hunter) — does not email the target ──
 RUN pip install --no-cache-dir "h8mail>=2.5.0" \
     && python -c "import h8mail"
 
-# ── Blackbird ─────────────────────────────────────────────────────────
+# ── Blackbird (own venv: pillow==11.3, rich==14, certifi/urllib3 pins) ─
 RUN git clone --depth 1 https://github.com/p1ngul1n0/blackbird /opt/blackbird \
-    && pip install --no-cache-dir -r /opt/blackbird/requirements.txt \
+    && python -m venv /opt/venvs/blackbird \
+    && /opt/venvs/blackbird/bin/pip install --no-cache-dir -r /opt/blackbird/requirements.txt \
     && chmod +x /opt/blackbird/blackbird.py \
     && curl -fsSL -o /opt/blackbird/data/wmn-data.json \
          "https://raw.githubusercontent.com/WebBreacher/WhatsMyName/${WMN_DATA_COMMIT}/wmn-data.json" \
     && test -s /opt/blackbird/data/wmn-data.json \
     && mkdir -p /opt/blackbird/results /opt/blackbird/logs \
+    && /opt/venvs/blackbird/bin/pip check \
     || echo "WARNING: blackbird install failed"
 
 COPY osint-worker/ /app/
 
-# Final import smoke (catches COPY overwriting nothing; packages must resolve)
-RUN python -c "\
-import toutatis, ghunt, h8mail, shutil; \
-from runners import resolve_ignorant, resolve_toutatis, resolve_holehe, resolve_ghunt, resolve_h8mail, probe_tools; \
+# App interpreter must be conflict-free. Isolated tools are checked in their venvs.
+# GHunt and Maigret are console scripts on PATH; their modules are not imported here.
+RUN set -eu; \
+    echo "=== app interpreter ==="; \
+    pip check; \
+    echo "app: pip check OK"; \
+    echo "=== maigret ==="; \
+    /opt/venvs/maigret/bin/pip check; \
+    echo "maigret: pip check OK"; \
+    echo "=== ghunt ==="; \
+    /opt/venvs/ghunt/bin/pip check; \
+    echo "ghunt: pip check OK"; \
+    echo "=== tookie/selenium ==="; \
+    /opt/venvs/tookie/bin/pip check; \
+    echo "tookie: pip check OK"; \
+    python -c "\
+import toutatis, h8mail, os, shutil; \
+from runners import resolve_ignorant, resolve_toutatis, resolve_holehe, resolve_ghunt, resolve_h8mail, resolve_maigret_cmd, probe_tools; \
 assert resolve_ignorant() not in (None, 'python-module'), resolve_ignorant(); \
 assert resolve_toutatis(), 'toutatis not resolvable'; \
 assert resolve_holehe(), 'holehe not resolvable'; \
-assert resolve_ghunt(), 'ghunt not resolvable'; \
+assert resolve_ghunt() not in (None, 'python-module'), resolve_ghunt(); \
+assert resolve_maigret_cmd() not in (None, 'python-module'), resolve_maigret_cmd(); \
 assert resolve_h8mail(), 'h8mail not resolvable'; \
+assert os.access('/opt/venvs/ghunt/bin/python', os.X_OK); \
+assert os.access('/opt/venvs/maigret/bin/python', os.X_OK); \
+assert os.access('/opt/venvs/tookie/bin/python', os.X_OK); \
 p = probe_tools(); \
 assert p['ignorant']['available'] is True, p['ignorant']; \
 assert p['toutatis']['package_installed'] is True, p['toutatis']; \
 assert p['holehe']['available'] is True, p['holehe']; \
 assert p['ghunt']['package_installed'] is True, p['ghunt']; \
+assert p['maigret']['available'] is True, p['maigret']; \
 assert p['h8mail']['available'] is True, p['h8mail']; \
 assert p['exiftool']['available'] is True, p['exiftool']; \
 assert p['phone_intel']['available'] is True, p['phone_intel']; \
 assert p['whatsmyname']['available'] is True, p['whatsmyname']; \
-assert resolve_holehe() not in (None, 'python-module'), resolve_holehe(); \
 assert shutil.which('phoneinfoga'), 'phoneinfoga binary missing'; \
-print('OSINT engines OK:', p['version'])"
+assert shutil.which('ghunt'), 'ghunt console script missing'; \
+assert shutil.which('maigret'), 'maigret console script missing'; \
+print('OSINT engines OK:', p['version'])"; \
+    /opt/venvs/ghunt/bin/python -c "import ghunt"; \
+    /opt/venvs/maigret/bin/python -c "import maigret, lxml.etree; assert lxml.etree.LXML_VERSION >= (6, 0, 0)"; \
+    /opt/venvs/tookie/bin/python -c "import selenium"
 
 RUN groupadd -r appuser && \
     useradd -r -g appuser -s /sbin/nologin -m -d /home/appuser appuser && \
     mkdir -p /opt/spiderfoot /home/appuser/.malfrats/ghunt /opt/h8mail-breaches && \
-    chown -R appuser:appuser /app /home/appuser /opt/blackbird /opt/spiderfoot /opt/h8mail-breaches /opt/wmn
+    chown -R appuser:appuser /app /home/appuser /opt/blackbird /opt/spiderfoot /opt/h8mail-breaches /opt/wmn /opt/venvs
 
 USER appuser
 
