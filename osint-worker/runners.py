@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -47,6 +48,17 @@ from defaults import (
 
 log = logging.getLogger("osint_worker.runners")
 PYTHON_CMD = shutil.which("python3") or shutil.which("python") or "python3"
+
+
+def isolated_python(env_name: str, default_path: str) -> Optional[str]:
+    """Python for a tool that cannot share the app interpreter.
+
+    Returns None when the venv is absent so local same-env installs still work.
+    """
+    path = (os.getenv(env_name) or default_path).strip()
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        return path
+    return None
 
 
 def _redact(value: Optional[str]) -> str:
@@ -324,6 +336,11 @@ async def complete_ghunt_login(
     if not token and not master:
         raise ValueError("oauth_token, master_token, or companion_b64 is required")
 
+    py = isolated_python("GHUNT_PYTHON", "/opt/venvs/ghunt/bin/python")
+    script = os.path.join(os.path.dirname(__file__), "ghunt_session.py")
+    if py and os.path.isfile(script):
+        return await _complete_ghunt_login_venv(py, script, token, master)
+
     try:
         from ghunt.helpers import auth
         from ghunt.helpers.utils import get_httpx_client
@@ -359,6 +376,55 @@ async def complete_ghunt_login(
         "creds_configured": ok,
         "account_email": owner_email or None,
         "account_name": owner_name or None,
+    }
+
+
+async def _complete_ghunt_login_venv(
+    py: str,
+    script: str,
+    token: str,
+    master: str,
+) -> Dict[str, Any]:
+    """Persist creds.m using the GHunt venv. Tokens stay on stdin and are not logged."""
+    payload = json.dumps({"oauth_token": token, "master_token": master}).encode("utf-8")
+    env = os.environ.copy()
+    env["HOME"] = os.environ.get("HOME") or "/home/appuser"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = await asyncio.create_subprocess_exec(
+        py,
+        script,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        stdout, _stderr = await asyncio.wait_for(proc.communicate(payload), timeout=90)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("ghunt login timed out")
+    text = (stdout or b"").decode("utf-8", "replace")
+    data: Dict[str, Any] = {}
+    for line in text.splitlines():
+        if not line.startswith("GHUNT_SESSION_JSON "):
+            continue
+        try:
+            parsed = json.loads(line[len("GHUNT_SESSION_JSON "):])
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            data = parsed
+    if proc.returncode != 0 or not data.get("ok"):
+        err = str(data.get("error") or "ghunt_login_failed")[:120]
+        log.warning("GHunt venv login failed: %s", err)
+        raise RuntimeError(err)
+    ok = ghunt_creds_present()
+    log.info("GHunt session saved creds_present=%s", ok)
+    return {
+        "ok": ok,
+        "creds_configured": ok,
+        "account_email": data.get("account_email") or None,
+        "account_name": data.get("account_name") or None,
     }
 
 
@@ -1799,6 +1865,43 @@ def _extract_platform_from_url(url: str) -> str:
 # Engine Runners
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _copy_maigret_resources_db(db_path: str) -> None:
+    """Copy Maigret's bundled data.json. Prefer the Maigret venv so the app env stays clean."""
+    if os.path.isfile(db_path):
+        return
+    snippet = (
+        "import os, shutil, sys\n"
+        "import maigret\n"
+        "pkg = os.path.dirname(getattr(maigret, '__file__', '') or '')\n"
+        "src = os.path.join(pkg, 'resources', 'data.json')\n"
+        "dest = sys.argv[1]\n"
+        "if os.path.isfile(src) and not os.path.isfile(dest):\n"
+        "    os.makedirs(os.path.dirname(dest), exist_ok=True)\n"
+        "    shutil.copy2(src, dest)\n"
+    )
+    py = isolated_python("MAIGRET_PYTHON", "/opt/venvs/maigret/bin/python")
+    if py:
+        try:
+            subprocess.run(
+                [py, "-c", snippet, db_path],
+                check=False,
+                timeout=30,
+                capture_output=True,
+            )
+        except Exception:
+            pass
+        if os.path.isfile(db_path):
+            return
+    try:
+        import maigret as _maigret_mod
+        pkg_dir = os.path.dirname(getattr(_maigret_mod, "__file__", "") or "")
+        src_db = os.path.join(pkg_dir, "resources", "data.json")
+        if os.path.isfile(src_db) and not os.path.isfile(db_path):
+            shutil.copy2(src_db, db_path)
+    except Exception:
+        pass
+
+
 async def run_maigret(
     username: str,
     deep: bool = False,
@@ -1826,14 +1929,7 @@ async def run_maigret(
     maigret_home = os.path.join(out_dir, ".maigret_home")
     os.makedirs(os.path.join(maigret_home, ".cache"), exist_ok=True)
     db_path = os.path.join(maigret_home, "data.json")
-    try:
-        import maigret as _maigret_mod
-        pkg_dir = os.path.dirname(getattr(_maigret_mod, "__file__", "") or "")
-        src_db = os.path.join(pkg_dir, "resources", "data.json")
-        if os.path.isfile(src_db) and not os.path.isfile(db_path):
-            shutil.copy2(src_db, db_path)
-    except Exception:
-        pass
+    _copy_maigret_resources_db(db_path)
 
     if maigret_cmd == "python-module":
         cmd = [PYTHON_CMD, "-m", "maigret"]
@@ -1949,11 +2045,12 @@ async def run_tookie(
 
     out_dir = tmpdir or tempfile.mkdtemp(prefix="tookie_")
 
+    tookie_py = isolated_python("TOOKIE_PYTHON", "/opt/venvs/tookie/bin/python") or PYTHON_CMD
     if tookie_cmd.endswith(".py"):
-        cmd = [PYTHON_CMD, tookie_cmd]
+        cmd = [tookie_py, tookie_cmd]
     elif tookie_cmd.startswith("python-module"):
         mod_name = tookie_cmd.split(":", 1)[1] if ":" in tookie_cmd else "tookie"
-        cmd = [PYTHON_CMD, "-m", mod_name]
+        cmd = [tookie_py, "-m", mod_name]
     else:
         cmd = [tookie_cmd]
 
@@ -2181,10 +2278,11 @@ async def run_spiderfoot(
     # Build target — SpiderFoot accepts various target types
     target = email or phone or full_name or username or ""
 
+    sf_py = isolated_python("SPIDERFOOT_PYTHON", "/opt/venvs/spiderfoot/bin/python") or PYTHON_CMD
     if sf_cmd == "python-module":
-        cmd = [PYTHON_CMD, "-m", "spiderfoot"]
+        cmd = [sf_py, "-m", "spiderfoot"]
     else:
-        cmd = [PYTHON_CMD, sf_cmd] if sf_cmd.endswith(".py") else [sf_cmd]
+        cmd = [sf_py, sf_cmd] if sf_cmd.endswith(".py") else [sf_cmd]
 
     # SpiderFoot CLI mode: sf.py -s <target> -o json -q
     cmd += [
@@ -3514,7 +3612,8 @@ async def run_blackbird(
     os.makedirs(os.path.join(bb_dir, "results"), exist_ok=True)
     os.makedirs(os.path.join(bb_dir, "logs"), exist_ok=True)
 
-    cmd = [PYTHON_CMD, bb_script, "--json", "--no-update"]
+    bb_py = isolated_python("BLACKBIRD_PYTHON", "/opt/venvs/blackbird/bin/python") or PYTHON_CMD
+    cmd = [bb_py, bb_script, "--json", "--no-update"]
     if not include_nsfw:
         cmd += ["--no-nsfw"]
     if username:
