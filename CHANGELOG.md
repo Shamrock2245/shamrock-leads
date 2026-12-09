@@ -16,7 +16,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Spanish accent folding & existing paperwork awareness (`dashboard/routers/shannon_voice_lookup.py`):** Fold Unicode accents (`NFKD`), handle Hispanic double-surname fallback lookups, query `intake_queue` and `paperwork_packets` (non-PII) so voice agents know when documentation is already on file, and distinguish unpublished county bond amounts from explicit no-bond holds.
 
 ### Tests
-- `tests/test_staff_lead_alerts.py` (registered in CI) and updated `tests/test_intake_fanout.py`.
+- `tests/test_staff_lead_alerts.py` (registered in CI), updated `tests/test_intake_fanout.py`, and updated `tests/test_workflow_endpoints.py` (`test_saved_intake_reaches_sheets_and_slack_fakes`) for the `staff_sms` fan-out target and contact/portal Slack labels.
 
 ## [Unreleased] — 2026-12-09 (OSINT worker dependency isolation)
 

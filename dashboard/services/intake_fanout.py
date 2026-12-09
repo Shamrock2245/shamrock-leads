@@ -195,7 +195,14 @@ _SLACK_KIND = {
 
 def slack_text(doc: Dict[str, Any]) -> str:
     row = ledger_row(doc)
-    kind = _SLACK_KIND.get(str(doc.get("source") or ""), "intake")
+    detail = str(doc.get("source_detail") or "").lower()
+    ftype = str(doc.get("form_type") or "").lower()
+    if "contact" in detail or "contact" in ftype:
+        kind = "website contact inquiry"
+    elif "pin_portal" in detail:
+        kind = "paperwork portal intake"
+    else:
+        kind = _SLACK_KIND.get(str(doc.get("source") or ""), "intake")
     role = row["submitted_by_role"]
     who = ""
     if role == "indemnitor":
