@@ -93,6 +93,56 @@ def test_filter_separates_defendant_and_drops_undated_inside_a_window():
     ) == []
 
 
+def test_worker_normalizes_exif_colon_timestamp():
+    assert sweep.normalize_observed_at("2026:12:07 14:22:10") == "2026-12-07T14:22:10"
+    rows = sweep.collect_sightings(
+        geo_points=[{
+            "latitude": 26.64,
+            "longitude": -81.87,
+            "source": "exiftool",
+            "kind": "photo_gps",
+            "observed_at": "2026:12:07 14:22:10",
+            "label": "photo",
+        }],
+        accounts=[],
+        entities=[],
+    )
+    assert rows[0]["observed_at"] == "2026-12-07T14:22:10"
+    assert rows[0]["plotted"] is True
+    address = sweep.collect_sightings(
+        geo_points=[],
+        accounts=[{"source": "ghunt", "platform": "Google Maps", "profile_data": {"addresses": ["12 Main St"]}}],
+        entities=[],
+    )
+    assert address[0]["latitude"] is None
+    assert address[0]["plotted"] is False
+
+
+def test_exif_colon_timestamp_stays_inside_the_date_window():
+    rows = prepare_sightings(
+        [{
+            "latitude": 26.64,
+            "longitude": -81.87,
+            "source": "exiftool",
+            "kind": "photo_gps",
+            "label": "photo",
+            "observed_at": "2026:12:07 14:22:10",
+        }],
+        [],
+        subject_type="defendant",
+        subject_id="def-1",
+    )
+    kept = filter_sightings(
+        rows,
+        subject_type="defendant",
+        subject_id="def-1",
+        date_from="2026-12-01",
+        date_to="2026-12-31",
+    )
+    assert len(kept) == 1
+    assert kept[0]["label"] == "photo"
+
+
 def test_area_code_hidden_unless_requested():
     rows = prepare_sightings(
         [{"latitude": 26.1, "longitude": -81.7, "source": "phone_intel", "kind": "area_code", "label": "area"}],
@@ -186,6 +236,12 @@ def test_frontend_sightings_and_sweep_controls():
     assert 'id="osintSightSource"' in html
     assert "whatsmyname" in html
     assert "sl-osint.js?v=17" in html
+    assert "function _plotCoords" in js
+    assert "pt.plotted === false" in js
+    assert "rawLat === null" in js
+    assert "function _observedDay" in js
+    assert "subject_type: role" in js
+    assert "row.subject_type || row.role" in js
     assert "applySweepFilter" in js
     assert "exportSweepCsv" in js
     assert "_renderSightingsBoard" in js

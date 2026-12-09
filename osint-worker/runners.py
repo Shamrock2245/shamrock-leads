@@ -444,6 +444,13 @@ def get_instagram_session_id() -> str:
     return unquote(raw).strip()
 
 
+def _exif_observed_at(value: Any) -> Optional[str]:
+    """Store photo time as ISO so date filters can compare it."""
+    from identity_sweep import normalize_observed_at
+
+    return normalize_observed_at(value)
+
+
 def parse_phone_for_ignorant(phone: str) -> Optional[Tuple[str, str]]:
     """
     Split a phone string into (country_code, national_number) for ignorant.
@@ -4021,7 +4028,7 @@ async def execute_scan_v2(
                     "confidence": "high",
                     "confidence_score": 90,
                     "label": addr or f"{lat:.5f}, {lon:.5f}",
-                    "observed_at": meta.get("create_date"),
+                    "observed_at": _exif_observed_at(meta.get("create_date")),
                     "context": " · ".join(
                         str(v) for v in (meta.get("make"), meta.get("model")) if v
                     ) or "Photo GPS",

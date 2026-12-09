@@ -97,6 +97,8 @@ class PhoneBatchItem(BaseModel):
     phone: str
     label: Optional[str] = None
     subject_id: Optional[str] = None
+    subject_type: Optional[str] = None
+    role: Optional[str] = None
     county: Optional[str] = None
     status: Optional[str] = None
 
@@ -228,10 +230,15 @@ async def phone_batch_recon(
     async def _process_one(item: PhoneBatchItem) -> Dict[str, Any]:
         async with sem:
             phone_str = (item.phone or "").strip()
+            role = str(item.subject_type or item.role or "").strip().lower()
+            if role not in {"defendant", "indemnitor"}:
+                role = None
             entry: Dict[str, Any] = {
                 "phone": phone_str,
                 "label": item.label,
                 "subject_id": item.subject_id,
+                "subject_type": role,
+                "role": role,
                 "county": item.county,
                 "bond_status": item.status,
                 "phone_intel": None,

@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 - **Ignorant 1.2 (`osint-worker/runners.py`, `osint-worker/Dockerfile`, `osint-worker/requirements.txt`):** Phone registration checks run as the `ignorant` console script. The worker does not import the library. An explicit platform list that matches none of Instagram, Snapchat, or Amazon stops before the process starts. Snapchat's rate-limit flag stays ignored. The printed number is not stored.
 
+### Fixed
+- **Sightings map (`dashboard/sl-osint.js`, `dashboard/services/osint_sightings.py`, `osint-worker/identity_sweep.py`):** Address-only leads stay off the map. A null latitude is not treated as zero. ExifTool times such as `2026:12:07 14:22:10` are stored and filtered as `2026-12-07`.
+- **Phone recon identity (`dashboard/sl-osint.js`, `dashboard/models/osint.py`, `osint-worker/main.py`):** An indemnitor number loaded from the skip batch keeps `subject_type` and `role` through the recon result. Location Lure does not relabel that person as the defendant.
+
 ### Notes
 - **WhatsMyName (`docs/osint/SWEEP_LICENSES.md`):** Upstream was archived on 9 Nov 2026. The pin stays at commit `abcb19d6809f0e963e353819c571133b45b6a106`.
 

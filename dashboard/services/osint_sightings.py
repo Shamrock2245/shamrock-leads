@@ -71,6 +71,9 @@ def _observed_date(value: Any) -> Optional[str]:
     if not value:
         return None
     text = str(value).strip()
+    # ExifTool DateTimeOriginal uses colons: 2026:12:07 14:22:10
+    if len(text) >= 10 and text[4:5] == ":" and text[7:8] == ":":
+        text = f"{text[:4]}-{text[5:7]}-{text[8:]}"
     if len(text) >= 10 and text[4:5] == "-" and text[7:8] == "-":
         return text[:10]
     try:

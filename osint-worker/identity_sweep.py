@@ -50,6 +50,20 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def normalize_observed_at(value: Any) -> Optional[str]:
+    """Turn ExifTool ``2026:12:07 14:22:10`` into ``2026-12-07T14:22:10``."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) >= 10 and text[4] == ":" and text[7] == ":":
+        text = f"{text[:4]}-{text[5:7]}-{text[8:]}"
+        if len(text) > 10 and text[10] == " ":
+            text = text[:10] + "T" + text[11:]
+    return text
+
+
 def wmn_data_path() -> Optional[str]:
     candidates = [
         (os.getenv("WMN_DATA_PATH") or "").strip(),
@@ -574,7 +588,7 @@ def collect_sightings(
             "source": source,
             "kind": kind,
             "label": pt.get("label") or "",
-            "observed_at": pt.get("observed_at"),
+            "observed_at": normalize_observed_at(pt.get("observed_at")),
             "confidence": pt.get("confidence") or confidence,
             "confidence_score": int(pt.get("confidence_score") or score),
             "context": pt.get("context"),
@@ -594,7 +608,7 @@ def collect_sightings(
                 "source": source,
                 "kind": "checkin" if "check" in str(pd.get("type") or "").lower() else "post",
                 "label": str(acct.get("platform") or source),
-                "observed_at": pd.get("observed_at") or pd.get("timestamp"),
+                "observed_at": normalize_observed_at(pd.get("observed_at") or pd.get("timestamp")),
                 "confidence": "medium",
                 "confidence_score": 60,
                 "context": str(acct.get("url") or "")[:180] or None,

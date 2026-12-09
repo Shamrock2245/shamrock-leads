@@ -126,6 +126,8 @@ class PhoneReconItem(BaseModel):
     phone: str = Field(..., min_length=5, max_length=40)
     label: Optional[str] = Field(None, max_length=120)
     subject_id: Optional[str] = Field(None, max_length=120)
+    subject_type: Optional[str] = Field(None, pattern="^(defendant|indemnitor)$")
+    role: Optional[str] = Field(None, pattern="^(defendant|indemnitor)$")
     county: Optional[str] = Field(None, max_length=80)
     status: Optional[str] = Field(None, max_length=40)
 

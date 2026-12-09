@@ -411,6 +411,28 @@ def test_worker_v2_phone_batch_auth_and_summary(monkeypatch):
     assert body["summary"]["silent_social_hits"] == 2
     assert body["summary"]["geo_points_count"] == 2
 
+    indemnitor = client.post(
+        "/v2/phone/batch",
+        headers={"X-Worker-Key": "wk-phone-secret"},
+        json={
+            "items": [{
+                "phone": "+12395550199",
+                "label": "Jane Indemnitor",
+                "subject_id": "ind-9",
+                "subject_type": "indemnitor",
+                "role": "indemnitor",
+            }],
+            "run_phone_intel": True,
+            "run_ignorant": False,
+            "run_spiderfoot": False,
+        },
+    )
+    assert indemnitor.status_code == 200, indemnitor.text
+    row = indemnitor.json()["results"][0]
+    assert row["subject_type"] == "indemnitor"
+    assert row["role"] == "indemnitor"
+    assert row["subject_id"] == "ind-9"
+
 
 # ── Dashboard API Routes & Service Auto-Wiring ────────────────────────────────
 

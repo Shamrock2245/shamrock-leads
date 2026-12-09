@@ -2299,12 +2299,16 @@
     }
   }
 
-  function _withSkipMeta(phone, label, fallbackSubjectId) {
+  function _withSkipMeta(phone, label, fallbackSubjectId, fallbackSubjectType) {
     const known = _skipPhoneByDigits.get(_phoneDigits(phone)) || {};
+    const subjectType = known.subject_type || known.role || fallbackSubjectType || null;
+    const role = (subjectType === 'indemnitor' || subjectType === 'defendant') ? subjectType : null;
     return {
       phone,
       label: label || known.label || null,
       subject_id: fallbackSubjectId || known.subject_id || null,
+      subject_type: role,
+      role,
       county: known.county || null,
       status: known.status || null,
     };
@@ -2315,7 +2319,12 @@
       const phone = ($('osintPhoneSingleInput')?.value || '').trim();
       const label = ($('osintPhoneSingleLabel')?.value || '').trim();
       if (!phone) return [];
-      return [_withSkipMeta(phone, label || _loadedSubject?.full_name || null, _loadedSubject?.subject_id || null)];
+      return [_withSkipMeta(
+        phone,
+        label || _loadedSubject?.full_name || null,
+        _loadedSubject?.subject_id || null,
+        _loadedSubject?.subject_type || null,
+      )];
     }
     const raw = ($('osintPhoneBatchInput')?.value || '').trim();
     if (!raw) return [];
@@ -2590,7 +2599,7 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
             <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="phone" data-osint-value="${_attr(meta.e164 || row.phone)}">🔄 Full Skip-Trace</button>
-            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-kind="${_attr(row.role || 'defendant')}" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-kind="${_attr(row.subject_type || row.role || '')}" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
           </div>
         </div>
         <div class="osint-exif-summary-grid">${kvCards}</div>
@@ -2680,7 +2689,7 @@
       if (loadedId && loadedType && pt.subject_type && pt.subject_type !== loadedType) return false;
       if (pt.kind === 'area_code' && !f.includeArea) return false;
       if (f.source !== 'all' && String(pt.source || '') !== f.source) return false;
-      const observed = String(pt.observed_at || '').slice(0, 10);
+      const observed = _observedDay(pt.observed_at);
       if ((f.from || f.to) && !observed) return false;
       if (f.from && observed && observed < f.from) return false;
       if (f.to && observed && observed > f.to) return false;
@@ -2693,12 +2702,35 @@
     if (_activeTab === 'sightings' && _activeScan) _renderDetail();
   }
 
+  function _plotCoords(pt) {
+    if (!pt || pt.plotted === false || pt.kind === 'address') return null;
+    const rawLat = pt.latitude;
+    const rawLon = pt.longitude;
+    if (rawLat === null || rawLat === undefined || rawLat === '') return null;
+    if (rawLon === null || rawLon === undefined || rawLon === '') return null;
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon };
+  }
+
+  function _observedDay(value) {
+    let text = String(value || '').trim();
+    if (text.length >= 10 && text[4] === ':' && text[7] === ':') {
+      text = text.slice(0, 4) + '-' + text.slice(5, 7) + '-' + text.slice(8);
+    }
+    return text.slice(0, 10);
+  }
+
   function _sightingCard(pt) {
-    const lat = Number(pt.latitude);
-    const lon = Number(pt.longitude);
-    const plotted = Number.isFinite(lat) && Number.isFinite(lon);
+    const coordsPair = _plotCoords(pt);
+    const lat = coordsPair ? coordsPair.lat : NaN;
+    const lon = coordsPair ? coordsPair.lon : NaN;
+    const plotted = !!coordsPair;
     const coords = plotted ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : 'No coordinates';
-    const when = pt.observed_at ? fmt(pt.observed_at) : 'Time unknown';
+    const observedDay = _observedDay(pt.observed_at);
+    const when = observedDay.length === 10 ? observedDay : 'Time unknown';
     const who = `${pt.subject_type || 'subject'} ${pt.subject_id || ''}`.trim();
     const mapUrl = plotted
       ? `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lon}`)}`
@@ -2720,20 +2752,20 @@
     if (typeof window.L === 'undefined') return null;
     const el = $(elementId);
     if (!el) return null;
-    const plotted = points.filter(pt => Number.isFinite(Number(pt.latitude)) && Number.isFinite(Number(pt.longitude)));
+    const plotted = points.map(pt => ({ pt, coords: _plotCoords(pt) })).filter(row => row.coords);
     if (!plotted.length) {
       el.innerHTML = '<div class="osint-empty"><div class="empty-text">No coordinates to plot for this filter. Address-only leads stay in the list.</div></div>';
       return null;
     }
-    const map = window.L.map(elementId, { zoomControl: true }).setView([Number(plotted[0].latitude), Number(plotted[0].longitude)], 8);
+    const map = window.L.map(elementId, { zoomControl: true }).setView([plotted[0].coords.lat, plotted[0].coords.lon], 8);
     window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
     const bounds = [];
-    plotted.forEach(pt => {
-      const lat = Number(pt.latitude);
-      const lon = Number(pt.longitude);
+    plotted.forEach(({ pt, coords }) => {
+      const lat = coords.lat;
+      const lon = coords.lon;
       const color = pt.confidence === 'high' ? '#34d399' : (pt.confidence === 'low' ? '#fbbf24' : '#60a5fa');
       const marker = window.L.circleMarker([lat, lon], {
         radius: 8, color, weight: 2, fillColor: color, fillOpacity: 0.85,
