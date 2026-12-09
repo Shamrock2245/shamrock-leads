@@ -1067,12 +1067,31 @@ async def _upsert_deferred_client_intake(
         {"$set": {"client_intake_id": intake_id, "role": role}},
     )
     logger.info("[PIN Portal] Deferred %s intake saved: %s", role, intake_id)
+    match_result = None
     try:
         from dashboard.extensions import get_db
         from dashboard.services.matching_engine import MatchingEngine
-        await MatchingEngine(get_db()).match_intake(doc)
+        match_result = await MatchingEngine(get_db()).match_intake(doc)
     except Exception:
         logger.debug("[PIN Portal] auto-match skipped for %s", intake_id, exc_info=True)
+    try:
+        from dashboard.routers.events import publish_event
+        await publish_event("new_intake", {
+            "intake_id": intake_id,
+            "defendant_name": doc.get("defendant_name", ""),
+            "county": doc.get("defendant_county", ""),
+            "booking_number": doc.get("defendant_booking_number", ""),
+            "source": "pin_portal",
+        })
+    except Exception:
+        pass
+    try:
+        from dashboard.services.intake_fanout import intake_for_fanout, schedule_after_save
+        fanout_base = {**doc, "source_detail": "pin_portal_deferred"}
+        fanout_doc = await intake_for_fanout(collection, intake_id, fanout_base, match_result)
+        schedule_after_save(fanout_doc)
+    except Exception:
+        logger.debug("[PIN Portal] intake fan-out skipped for %s", intake_id, exc_info=True)
     return intake_id
 
 
@@ -1396,6 +1415,25 @@ async def kiosk_id_confirm(req: KioskConfirmRequest):
             logger.warning("[Kiosk] indemnitor CRM update failed", exc_info=True)
 
     await get_collection("paperwork_packets").update_one({"packet_id": packet_id}, {"$set": set_doc})
+    try:
+        from dashboard.services.staff_lead_alerts import format_event_staff_alert, schedule_staff_event_alert
+
+        schedule_staff_event_alert(
+            f"kiosk_id:{packet_id}:{role}",
+            format_event_staff_alert(
+                "id_uploaded",
+                source="kiosk",
+                defendant_name=str(packet.get("defendant_name") or fields.get("defendant_name") or ""),
+                contact_name=str(fields.get("indemnitor_name") or fields.get("coindemnitor_name") or ""),
+                contact_phone=str(fields.get("indemnitor_phone") or fields.get("coindemnitor_phone") or ""),
+                county=str(packet.get("county") or ""),
+                reference_id=packet_id,
+                notes=f"Lobby kiosk {role} ID confirmed",
+                crm_hash="#paperwork",
+            ),
+        )
+    except Exception:
+        pass
     return JSONResponse({
         "success": True,
         "role": role,
@@ -1901,6 +1939,25 @@ async def portal_id_upload(request: Request):
     denial = await _insert_id_upload(session, record)
     if denial:
         return _id_upload_denied(denial)
+    try:
+        from dashboard.services.staff_lead_alerts import format_event_staff_alert, schedule_staff_event_alert
+
+        schedule_staff_event_alert(
+            f"portal_id:{record['scan_id']}",
+            format_event_staff_alert(
+                "id_uploaded",
+                source="pin_portal",
+                defendant_name=str(session.get("defendant_name") or ""),
+                contact_name=str(extracted.get("full_name") or ""),
+                contact_phone=str(session.get("phone") or ""),
+                county=str(session.get("county") or ""),
+                reference_id=str(session.get("intake_id") or session.get("client_intake_id") or record["scan_id"]),
+                notes="Client uploaded government ID on paperwork portal",
+                crm_hash="#intake",
+            ),
+        )
+    except Exception:
+        pass
     return JSONResponse({
         "success": True,
         "saved": True,
@@ -2238,6 +2295,25 @@ async def _self_serve_remaining_fields(session: Dict[str, Any], req: RemainingFi
     payload = _public_self_serve_payload(result)
     if not payload["success"]:
         return JSONResponse(payload, status_code=400)
+    try:
+        from dashboard.services.staff_lead_alerts import format_event_staff_alert, schedule_staff_event_alert
+
+        schedule_staff_event_alert(
+            f"portal_self_serve:{req.scan_id}:{role}",
+            format_event_staff_alert(
+                "portal_submission",
+                source="pin_portal",
+                defendant_name=str(session.get("defendant_name") or (req.fields or {}).get("defendant_name") or ""),
+                contact_name=str((req.fields or {}).get("indemnitor_name") or (session.get("id_extracted") or {}).get("full_name") or ""),
+                contact_phone=phone,
+                county=str(session.get("county") or ""),
+                reference_id=str(payload.get("packet_id") or req.scan_id),
+                notes=f"Paperwork portal {role} details confirmed",
+                crm_hash="#intake",
+            ),
+        )
+    except Exception:
+        pass
     return payload
 
 
@@ -2301,6 +2377,25 @@ async def portal_remaining_fields(req: RemainingFieldsRequest):
                 "fields_saved_at": datetime.now(timezone.utc).isoformat(),
             }},
         )
+        try:
+            from dashboard.services.staff_lead_alerts import format_event_staff_alert, schedule_staff_event_alert
+
+            saved_fields = saved.get("fields") if isinstance(saved.get("fields"), dict) else {}
+            schedule_staff_event_alert(
+                f"portal_handoff:{session.get('handoff_jti') or req.session_token}:{saved.get('role') or role}",
+                format_event_staff_alert(
+                    "portal_submission",
+                    source="pin_portal",
+                    defendant_name=str(saved_fields.get("defendant_name") or session.get("defendant_name") or ""),
+                    contact_name=str(saved_fields.get("indemnitor_name") or saved_fields.get("coindemnitor_name") or ""),
+                    contact_phone=str(saved_fields.get("indemnitor_phone") or saved_fields.get("coindemnitor_phone") or session.get("phone") or ""),
+                    reference_id=str(saved.get("packet_id") or session.get("bond_case_id") or ""),
+                    notes=f"Handoff {saved.get('role') or role} fields submitted",
+                    crm_hash="#paperwork",
+                ),
+            )
+        except Exception:
+            pass
         return {
             "success": True,
             "saved": True,

@@ -300,6 +300,7 @@ jobs:
             tests/test_osint_sightings_map.py \
             tests/test_osint_worker_deps.py \
             tests/test_intake_fanout.py \
+            tests/test_staff_lead_alerts.py \
             tests/test_collier_glades_bad_bond_count.py \
             tests/test_workflow_endpoints.py \
             tests/test_kiosk_privacy_and_confirm.py \

@@ -1093,8 +1093,33 @@ class _Run:
         await self.stamp(STEP_COURT, "done", success=bool(seed_result.get("success")),
                          reason=str(seed_result.get("reason") or "")[:80])
 
-    # ── (e) Slack ──────────────────────────────────────────────────────────
+    # ── (e) Slack + Staff SMS/BlueBubbles alert ────────────────────────────
     async def step_slack(self) -> None:
+        # Always notify staff lead-alert phones (9365, 7008, 0178) once per completed packet.
+        try:
+            from dashboard.services.staff_lead_alerts import (
+                format_event_staff_alert,
+                schedule_staff_event_alert,
+            )
+
+            schedule_staff_event_alert(
+                f"docuseal_signed:{self.packet_id}",
+                format_event_staff_alert(
+                    "paperwork_signed",
+                    source=str(self.packet.get("source") or "docuseal"),
+                    defendant_name=self.defendant_name,
+                    contact_name=str(self.packet.get("indemnitor_name") or ""),
+                    contact_phone=str(self.packet.get("indemnitor_phone") or ""),
+                    county=str(self.packet.get("county") or ""),
+                    reference_id=self.packet_id,
+                    notes="DocuSeal packet signed & completed"
+                    + (" (Drive filed)" if self.drive_url() else " (Drive pending)"),
+                    crm_hash="#paperwork",
+                ),
+            )
+        except Exception:
+            logger.debug("[docuseal_completion] staff alert skipped for %s", self.packet_id)
+
         slack = os.getenv("SLACK_WEBHOOK_LEADS") or os.getenv("SLACK_WEBHOOK_URL") or ""
         if not slack:
             await self.stamp(STEP_SLACK, "skipped", reason="no_slack_webhook")

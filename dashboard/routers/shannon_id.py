@@ -1,6 +1,7 @@
 """Shannon voice ID capture — public token page + machine-auth link mint."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -314,6 +315,24 @@ async def shannon_id_upload(
             )
     except Exception:
         pass
+    try:
+        from dashboard.services.staff_lead_alerts import format_event_staff_alert, schedule_staff_event_alert
+
+        schedule_staff_event_alert(
+            f"shannon_id:{packet_id}:{doc_type}",
+            format_event_staff_alert(
+                "id_uploaded",
+                source="shannon_voice",
+                defendant_name=str(doc.get("defendant_name") or ""),
+                contact_name=str(ocr_fields.get("indemnitor_name") or doc.get("indemnitor_name") or doc.get("caller_name") or ""),
+                contact_phone=str(doc.get("indemnitor_phone") or doc.get("defendant_phone") or ""),
+                reference_id=packet_id,
+                notes=f"Voice ID upload received ({doc_type})",
+                crm_hash="#paperwork",
+            ),
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "packet_id": packet_id,
@@ -443,10 +462,14 @@ async def shannon_request_id_photo(request: Request):
             + (f" with {defendant_name} in the subject." if defendant_name else ".")
         )
         try:
-            res = await send_shannon_voice_text(phone, sms)
+            # Bound BlueBubbles send time so ElevenLabs never hits HTTP 504 on a live voice turn.
+            res = await asyncio.wait_for(send_shannon_voice_text(phone, sms), timeout=8.0)
             sent_text = bool(isinstance(res, dict) and res.get("success"))
             if not sent_text:
                 text_error = str((res or {}).get("error") or "text_send_failed")
+        except asyncio.TimeoutError:
+            logger.warning("shannon request-id-photo text timed out after 8s")
+            text_error = "bluebubbles_timeout"
         except Exception as exc:
             logger.warning("shannon request-id-photo text failed: %s", type(exc).__name__)
             text_error = type(exc).__name__

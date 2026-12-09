@@ -4,8 +4,11 @@ Non-blocking fan-out AFTER an intake is saved in MongoDB ``intake_queue``.
 Owner rule (2026-09-27): Wix applications land in the CRM first (Mongo is the
 source of truth). After a successful save the CRM copies the intake to
   1. Google Sheets — one "Intake Ledger" row per intake (reporting / data viz)
-     via the GAS web app action ``appendIntakeLedger``; and
-  2. Slack — a short new-application notice.
+     via the GAS web app action ``appendIntakeLedger``;
+  2. Slack — a short new-application notice; and
+  3. Staff SMS / BlueBubbles — immediate text alert to configured staff phones
+     (default: 239-784-9365, 239-319-7008, 239-955-0178) via
+     ``services/staff_lead_alerts.py`` (BlueBubbles primary, Twilio fallback).
 
 Guarantees
   * Never fails or delays the intake: callers get control back immediately;
@@ -40,7 +43,7 @@ from core.booking_identity import redact_internal_keys
 logger = logging.getLogger(__name__)
 
 OUTBOX = "intake_fanout_outbox"
-TARGETS = ("sheets", "slack")
+TARGETS = ("sheets", "slack", "staff_sms")
 MAX_ATTEMPTS = 10
 # Delay before attempt N+1 (seconds). Past the list, the last value repeats.
 BACKOFF = (60, 300, 900, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 24 * 3600)
@@ -174,6 +177,8 @@ def ledger_row(doc: Dict[str, Any]) -> Dict[str, Any]:
 _SLACK_KIND = {
     "wix_webhook": "website application",
     "wix_portal": "website application",
+    "wix_contact": "website contact inquiry",
+    "pin_portal": "paperwork portal intake",
     "telegram": "Telegram application",
     "telegram_mini_app": "Telegram mini-app application",
     "telegram_miniapp": "Telegram mini-app application",
@@ -252,12 +257,27 @@ async def _send_slack(text: str) -> tuple[bool, str, bool]:
     return (True, "", False) if ok else (False, "Slack webhook post failed", False)
 
 
+async def _send_staff_sms(text: str) -> tuple[bool, str, bool]:
+    from dashboard.services.staff_lead_alerts import send_staff_lead_alert
+
+    res = await send_staff_lead_alert(text)
+    if res.get("success"):
+        return True, "", False
+    if res.get("unconfigured"):
+        return False, str(res.get("error") or "staff_sms_unconfigured"), True
+    errs = res.get("errors") or []
+    detail = str(errs[0].get("error") if errs and isinstance(errs[0], dict) else res.get("error") or "staff_sms_failed")
+    return False, detail[:200], False
+
+
 async def _deliver(target: str, payload: Dict[str, Any]) -> tuple[bool, str, bool]:
     try:
         if target == "sheets":
             return await _send_sheets(payload["row"])
         if target == "slack":
             return await _send_slack(payload["text"])
+        if target == "staff_sms":
+            return await _send_staff_sms(payload["text"])
         return False, f"unknown target {target}", False
     except Exception as exc:  # network, timeouts, bad config
         return False, f"{type(exc).__name__}: {str(exc)[:200]}", False
@@ -325,12 +345,20 @@ async def _attempt(row_doc: Dict[str, Any]) -> str:
 async def enqueue(intake_doc: Dict[str, Any], targets=TARGETS) -> None:
     """Create (idempotently) one outbox row per target. Raises nothing."""
     try:
+        from dashboard.services.staff_lead_alerts import format_intake_staff_alert
+
         col = _outbox()
         now = _now()
         row = ledger_row(intake_doc)
         text = slack_text(intake_doc)
+        staff_text = format_intake_staff_alert(intake_doc)
         for target in targets:
-            payload = {"row": row} if target == "sheets" else {"text": text}
+            if target == "sheets":
+                payload = {"row": row}
+            elif target == "staff_sms":
+                payload = {"text": staff_text}
+            else:
+                payload = {"text": text}
             await col.update_one(
                 {"intake_id": intake_doc.get("intake_id"), "target": target},
                 {"$setOnInsert": {

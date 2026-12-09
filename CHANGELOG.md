@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-09 (Unified Staff Lead Alerts & ElevenLabs Voice Hardening)
+
+### Added
+- **Unified staff lead & action alert service (`dashboard/services/staff_lead_alerts.py`, `dashboard/routers/notifications.py`):** Delivers immediate BlueBubbles iMessage/SMS alerts (with automatic Twilio SMS fallback exclusively for internal staff numbers when BlueBubbles is unavailable) to `+12397849365`, `+12393197008`, and `+12399550178` by default (configurable via Mongo `system_config` `staff_lead_alert_phones` or `STAFF_LEAD_ALERT_PHONES`, with `/api/notifications/staff-alert-phones` and `/api/notifications/staff-alert-test` God-Admin routes).
+- **Durable `staff_sms` target in `dashboard/services/intake_fanout.py`:** Every intake saved via `/api/webhooks/wix-intake`, `/api/intake/submit`, or PIN Portal deferred intake now fans out idempotently with retry-with-backoff to Sheets, Slack, AND staff phones.
+- **Fast direct FastAPI voice tool endpoints (`dashboard/routers/shannon_voice_lookup.py`):** Added `/api/paperwork/shannon/calculate-premium`, `/notify-bondsman`, `/schedule-callback`, `/create-intake`, and `/post-call` to eliminate GAS cold-start 502/504 timeouts on live calls.
+- **Live ElevenLabs upgrade script (`scripts/upgrade_elevenlabs_agents.py`):** Upgrades Sofia, Brendan, and Eric to `ulaw_8000` / `scribe_realtime` / `turn_v3` / `45s` silence timeout, fixes Sofia's broken workflow edges and English-contaminated prompts, and supports safe post-deploy tool switching to FastAPI.
+
+### Fixed
+- **PIN Portal, ID Uploads, DocuSeal Completion & Payments (`dashboard/routers/pin_portal.py`, `dashboard/routers/shannon_id.py`, `dashboard/services/docuseal_completion.py`, `dashboard/routers/webhooks.py`):** Wired deferred portal intakes, self-serve/handoff submissions, kiosk & portal ID uploads, voice ID uploads, DocuSeal completions, approved payments, and Wix Contact Form inquiries (`wix_contact`) into `intake_fanout` / deduplicated `staff_lead_alerts`. Bounded `shannon_request_id_photo` BlueBubbles wait to 8s so ElevenLabs never hits HTTP 504.
+- **Spanish accent folding & existing paperwork awareness (`dashboard/routers/shannon_voice_lookup.py`):** Fold Unicode accents (`NFKD`), handle Hispanic double-surname fallback lookups, query `intake_queue` and `paperwork_packets` (non-PII) so voice agents know when documentation is already on file, and distinguish unpublished county bond amounts from explicit no-bond holds.
+
+### Tests
+- `tests/test_staff_lead_alerts.py` (registered in CI) and updated `tests/test_intake_fanout.py`.
+
 ## [Unreleased] — 2026-12-09 (OSINT worker dependency isolation)
 
 ### Fixed
