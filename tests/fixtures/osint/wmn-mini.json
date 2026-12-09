@@ -1,0 +1,46 @@
+{
+  "license": ["CC BY-SA 4.0 test fixture — not the upstream dataset"],
+  "sites": [
+    {
+      "name": "GitHub",
+      "uri_check": "https://github.com/{account}",
+      "uri_pretty": "https://github.com/{account}",
+      "e_code": 200,
+      "e_string": "profile-readme",
+      "m_code": 404,
+      "m_string": "Not Found",
+      "known": ["octocat"],
+      "cat": "coding"
+    },
+    {
+      "name": "Soft404",
+      "uri_check": "https://soft.example/{account}",
+      "e_code": 200,
+      "e_string": "profile-ok",
+      "m_code": 200,
+      "m_string": "No such user",
+      "known": ["x"],
+      "cat": "social"
+    },
+    {
+      "name": "LocalTrap",
+      "uri_check": "http://127.0.0.1/user/{account}",
+      "e_code": 200,
+      "e_string": "ok",
+      "m_code": 404,
+      "m_string": "missing",
+      "known": ["x"],
+      "cat": "tech"
+    },
+    {
+      "name": "NSFWExample",
+      "uri_check": "https://nsfw.example/{account}",
+      "e_code": 200,
+      "e_string": "ok",
+      "m_code": 404,
+      "m_string": "no",
+      "known": ["x"],
+      "cat": "xx NSFW xx"
+    }
+  ]
+}
