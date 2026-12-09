@@ -24,8 +24,14 @@ the Docker network. No host ports are published.
 
 ### Ignorant notes
 
+Ignorant **1.2** (GPL-3) runs as the `ignorant` console script. The worker does not import it.
 Does **not** message the target phone. Results use `source: "ignorant"` and
-`profile_data.phone_registered: true`.
+`profile_data.phone_registered: true`. An explicit platform list that matches none of
+Instagram, Snapchat, or Amazon stops before the process starts.
+
+### Licenses
+
+Holehe (`holehe==1.61`), Ignorant (`ignorant==1.2`), and PhoneInfoga (`2.11.0`) are GPL-3 and run only as separate processes. Their source is not copied into this repo. WhatsMyName data is CC BY-SA 4.0, pinned to commit `abcb19d6809f0e963e353819c571133b45b6a106`. That upstream project was archived on 9 Nov 2026. See `docs/osint/SWEEP_LICENSES.md`.
 
 ### Holehe notes
 

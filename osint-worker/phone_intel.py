@@ -699,6 +699,23 @@ async def run_phone_intel(
         if carrier_api.get("region") and not meta.get("location"):
             meta["location"] = carrier_api["region"]
 
+    accounts: List[Dict[str, Any]] = []
+    if opts.get("check_phoneinfoga", True):
+        try:
+            from phoneinfoga_cli import attach_phoneinfoga
+
+            await attach_phoneinfoga(
+                meta, checks, accounts, phone=str(meta.get("e164") or phone)
+            )
+        except Exception:
+            checks["phoneinfoga"] = {
+                "status": "error",
+                "error": "phoneinfoga_failed",
+                "passive": True,
+            }
+    else:
+        checks["phoneinfoga"] = {"status": "skipped", "passive": True}
+
     burner_risk, risk_reasons = assess_burner_risk(
         line_type=meta.get("line_type"),
         carrier_name=meta.get("carrier"),
@@ -706,12 +723,12 @@ async def run_phone_intel(
     )
     meta["burner_risk"] = burner_risk
     meta["risk_reasons"] = risk_reasons
-    meta["carrier_provider"] = carrier_api.get("provider") or "phonenumbers_offline"
+    if not meta.get("carrier_provider"):
+        meta["carrier_provider"] = carrier_api.get("provider") or "phonenumbers_offline"
 
     dorks = build_phone_dorks(meta) if want_dorks else {}
 
     entities: List[Dict[str, Any]] = []
-    accounts: List[Dict[str, Any]] = []
     geo_points: List[Dict[str, Any]] = []
 
     # Core carrier / line-type entity
@@ -745,8 +762,12 @@ async def run_phone_intel(
             "latitude": geo["latitude"],
             "longitude": geo["longitude"],
             "source": "phone_intel",
+            "kind": "area_code",
+            "confidence": "low",
+            "confidence_score": 25,
             "label": f"Area Code Region: {geo.get('label')}",
-            "context": f"{meta['international']} · {carrier_label} ({meta.get('line_type')})",
+            "context": "Approximate area-code region, not a device GPS point",
+            "observed_at": None,
         })
         entities.append({
             "type": "location",
@@ -833,6 +854,7 @@ async def run_phone_intel(
             "reputation": rep,
             "serpapi": serp,
             "geo": geo,
+            "phoneinfoga": checks.get("phoneinfoga") or {"status": "unavailable", "passive": True},
         },
     }
 

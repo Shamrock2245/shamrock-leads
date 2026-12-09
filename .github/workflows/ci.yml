@@ -294,6 +294,10 @@ jobs:
             tests/test_osint_exif_upload.py \
             tests/test_osint_workstation_overhaul.py \
             tests/test_osint_phone_intel.py \
+            tests/test_osint_identity_sweep.py \
+            tests/test_osint_ignorant_subprocess.py \
+            tests/test_osint_phoneinfoga_merge.py \
+            tests/test_osint_sightings_map.py \
             tests/test_intake_fanout.py \
             tests/test_collier_glades_bad_bond_count.py \
             tests/test_workflow_endpoints.py \

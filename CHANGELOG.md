@@ -3,6 +3,34 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-09 (Ignorant subprocess)
+
+### Changed
+- **Ignorant 1.2 (`osint-worker/runners.py`, `osint-worker/Dockerfile`, `osint-worker/requirements.txt`):** Phone registration checks run as the `ignorant` console script. The worker does not import the library. An explicit platform list that matches none of Instagram, Snapchat, or Amazon stops before the process starts. Snapchat's rate-limit flag stays ignored. The printed number is not stored.
+
+### Fixed
+- **Sightings map (`dashboard/sl-osint.js`, `dashboard/services/osint_sightings.py`, `osint-worker/identity_sweep.py`):** Address-only leads stay off the map. A null latitude is not treated as zero. ExifTool times such as `2026:12:07 14:22:10` are stored and filtered as `2026-12-07`.
+- **Phone recon identity (`dashboard/sl-osint.js`, `dashboard/models/osint.py`, `osint-worker/main.py`):** An indemnitor number loaded from the skip batch keeps `subject_type` and `role` through the recon result. Location Lure does not relabel that person as the defendant.
+
+### Notes
+- **WhatsMyName (`docs/osint/SWEEP_LICENSES.md`):** Upstream was archived on 9 Nov 2026. The pin stays at commit `abcb19d6809f0e963e353819c571133b45b6a106`.
+
+### Tests
+- `tests/test_osint_ignorant_subprocess.py` (registered in CI). Fixture stdout only. No live network.
+
+## [Unreleased] — 2026-12-08 (OSINT username sweep, PhoneInfoga process, sightings map)
+
+### Added
+- **Username and email sweep (`osint-worker/identity_sweep.py`, `osint-worker/runners.py`, `dashboard/sl-osint.js`):** WhatsMyName dataset checks (pinned commit `abcb19d`, CC BY-SA 4.0, Shamrock checker, not copied tool code) run beside Maigret. Holehe 1.61 runs only as the `holehe` console script (GPL-3, not imported). Site rows carry status, confidence, sources, and a false-positive flag when markers or engines disagree. The OSINT account tab filters, sorts, exports CSV, and pivots. Timeouts and a concurrency cap fail closed.
+- **PhoneInfoga 2.11.0 (`osint-worker/phoneinfoga_cli.py`, `osint-worker/phone_intel.py`):** The pinned GPL-3 binary is a separate process. Carrier, line type, number format, and footprint/reputation links merge into the existing Phone Intel card. A conflicting carrier is kept beside the offline parse and does not replace it. No call or SMS.
+- **Sightings map (`dashboard/services/osint_sightings.py`, `GET /api/osint/sightings`):** Photo GPS and coordinate-bearing posts plot on the existing Leaflet map with source, time, and confidence. Date and source filters drop undated points inside a date window. Area-code guesses stay off unless requested. Points are stamped to defendant or indemnitor and are not mixed. The view is admin-only and audited without coordinates. Results are labeled unverified leads, not a consumer report.
+
+### Infra
+- The OSINT worker image needs a rebuild so it downloads PhoneInfoga 2.11.0 and the pinned WhatsMyName file. `docker-compose` and deploy workflows were not changed.
+
+### Tests
+- `tests/test_osint_identity_sweep.py`, `tests/test_osint_phoneinfoga_merge.py`, `tests/test_osint_sightings_map.py` (registered in CI). Fixtures only. No live network.
+
 ## [Unreleased] — 2026-12-08 (OSINT suite gap fixes)
 
 ### Fixed

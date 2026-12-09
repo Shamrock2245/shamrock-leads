@@ -27,6 +27,7 @@ import httpx
 from bson import ObjectId
 
 from dashboard.extensions import get_db
+from dashboard.services.osint_sightings import filter_sightings, prepare_sightings
 from dashboard.models.osint import (
     FindingRelevanceUpdate,
     OSINTScanRequest,
@@ -35,6 +36,14 @@ from dashboard.services.audit_service import AuditService
 from core.booking_identity import redacting_csv_writer
 
 log = logging.getLogger("shamrock.osint")
+
+def _stamp_scan_sightings(worker_result: Dict[str, Any], *, subject_type: str, subject_id: str) -> List[Dict[str, Any]]:
+    return prepare_sightings(
+        worker_result.get("sightings") or [],
+        worker_result.get("geo_points") or [],
+        subject_type=subject_type,
+        subject_id=subject_id,
+    )
 
 # Skip-batch walks these statuses in order. A single unsorted find().limit()
 # returns whichever bonds Mongo happens to see first, so forfeited phones were
@@ -85,6 +94,7 @@ _DEFAULT_TRAPE_SERVER = (
 
 _ENGINE_KEYS = (
     "maigret",
+    "whatsmyname",
     "tookie",
     "sherlock",
     "blackbird",
@@ -642,6 +652,8 @@ class OSINTService:
                 engines_list.append("hibf")
             if usernames and "toutatis" not in engines_list:
                 engines_list.append("toutatis")
+            if req.usernames and "whatsmyname" not in engines_list:
+                engines_list.append("whatsmyname")
 
         # Phone present → ensure Ignorant + Phone Intel Suite are in the plan
         if req.phone and str(req.phone).strip():
@@ -657,6 +669,9 @@ class OSINTService:
                 engines_list.append("holehe")
             if "h8mail" not in engines_list:
                 engines_list.append("h8mail")
+
+        if req.usernames and "whatsmyname" not in engines_list:
+            engines_list.append("whatsmyname")
 
         if req.license_plate and str(req.license_plate).strip() and "hibf" not in engines_list:
             engines_list.append("hibf")
@@ -843,7 +858,13 @@ class OSINTService:
                 "progress": worker_result.get("progress") or {},
                 "accounts": worker_result.get("accounts") or [],
                 "entities": worker_result.get("entities") or [],
+                "site_results": worker_result.get("site_results") or [],
                 "geo_points": worker_result.get("geo_points") or [],
+                "sightings": _stamp_scan_sightings(
+                    worker_result,
+                    subject_type=req.subject_type.value,
+                    subject_id=subject_id,
+                ),
                 "total_accounts": int(worker_result.get("total_accounts") or 0),
                 "total_entities": int(worker_result.get("total_entities") or 0),
                 "platforms_found": worker_result.get("platforms_found") or [],
@@ -935,6 +956,47 @@ class OSINTService:
             doc["_id"] = str(doc["_id"])
             docs.append(doc)
         return docs, total
+
+    async def list_sightings(
+        self,
+        *,
+        subject_type: str,
+        subject_id: str,
+        source: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        include_area_code: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Read stored sightings for one subject. Does not write and does not log coordinates."""
+        query: Dict[str, Any] = {
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+        }
+        cursor = self._scans_col.find(
+            query,
+            {"sightings": 1, "geo_points": 1, "subject_type": 1, "subject_id": 1, "created_at": 1},
+        ).sort([("created_at", -1)]).limit(40)
+        rows: List[Dict[str, Any]] = []
+        async for doc in cursor:
+            stamped = doc.get("sightings")
+            if not stamped:
+                stamped = prepare_sightings(
+                    [],
+                    doc.get("geo_points") or [],
+                    subject_type=str(doc.get("subject_type") or subject_type),
+                    subject_id=str(doc.get("subject_id") or subject_id),
+                )
+            if isinstance(stamped, list):
+                rows.extend(stamped)
+        return filter_sightings(
+            rows,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            source=source,
+            date_from=date_from,
+            date_to=date_to,
+            include_area_code=include_area_code,
+        )
 
     async def delete_scan(self, scan_id: str, actor: str = "admin") -> bool:
         """Permanently delete a scan history record from Mongo database."""

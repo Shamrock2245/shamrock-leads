@@ -1,0 +1,10 @@
+*********************
+   jdoe@example.com
+*********************
+[+] github.com
+[+] adobe.com / ex****e@gmail.com / 0*******78
+[-] instagram.com
+[x] spotify.com
+[!] twitter.com
+[+] Email used, [-] Email not used, [x] Rate limit, [!] Error
+5 websites checked in 1.20 seconds

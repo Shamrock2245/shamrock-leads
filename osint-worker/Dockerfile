@@ -46,15 +46,41 @@ RUN git clone --depth 1 https://github.com/smicallef/spiderfoot /opt/spiderfoot 
     && chmod +x /opt/spiderfoot/sf.py \
     || echo "WARNING: spiderfoot install failed"
 
-# ── Ignorant (phone → IG / Snap / Amazon) — required, fail build if missing ──
-# Does not alert the target number.
-RUN pip install --no-cache-dir "ignorant>=1.2" \
-    && python -c "import ignorant; from ignorant.core import import_submodules, get_functions, launch_module"
+# ── Ignorant 1.2 (GPL-3) — console script only, not imported by application code ──
+# Does not alert the target number. Instagram, Snapchat, and Amazon.
+RUN pip install --no-cache-dir "ignorant==1.2" \
+    && python -c "import importlib.metadata as m; assert m.version('ignorant')=='1.2'" \
+    && command -v ignorant
 
-# ── Holehe (email → 120+ site registrations, same family as Ignorant) ──
+# ── Holehe 1.61 (GPL-3) — console script only, not imported by application code ──
 # Does not alert the target address.
-RUN pip install --no-cache-dir "holehe>=1.61" \
-    && python -c "import holehe; from holehe.core import import_submodules, get_functions, launch_module"
+RUN pip install --no-cache-dir "holehe==1.61" \
+    && python -c "import importlib.metadata as m; assert m.version('holehe')=='1.61'" \
+    && command -v holehe
+
+# ── PhoneInfoga 2.11.0 (GPL-3) — pinned binary, not vendored source ──
+ARG PHONEINFOGA_VERSION=2.11.0
+ARG TARGETARCH
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) ASSET=phoneinfoga_Linux_x86_64.tar.gz; SHA=6173dfc4ec009a6fe688068bac5a250646f5a8f56409098f5edcc7e404b12a52 ;; \
+      arm64) ASSET=phoneinfoga_Linux_arm64.tar.gz; SHA=bc8ed51e3e20fe4b82999aac16a7925f783562346563ba4b26e33c90434cd58b ;; \
+      *) echo "unsupported PhoneInfoga arch ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/phoneinfoga.tgz "https://github.com/sundowndev/phoneinfoga/releases/download/v${PHONEINFOGA_VERSION}/${ASSET}"; \
+    echo "${SHA}  /tmp/phoneinfoga.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/phoneinfoga.tgz -C /usr/local/bin phoneinfoga; \
+    chmod 755 /usr/local/bin/phoneinfoga; \
+    rm -f /tmp/phoneinfoga.tgz; \
+    /usr/local/bin/phoneinfoga version
+
+# ── WhatsMyName dataset, pinned commit, CC BY-SA 4.0 ──
+ENV WMN_DATA_PATH=/opt/wmn/wmn-data.json \
+    WMN_DATA_COMMIT=abcb19d6809f0e963e353819c571133b45b6a106
+RUN mkdir -p /opt/wmn \
+    && curl -fsSL -o /opt/wmn/wmn-data.json \
+         "https://raw.githubusercontent.com/WebBreacher/WhatsMyName/${WMN_DATA_COMMIT}/wmn-data.json" \
+    && python -c "import json; d=json.load(open('/opt/wmn/wmn-data.json')); assert len(d.get('sites') or [])>100"
 
 # ── Toutatis (IG username enrichment) — package required; runtime needs cookie ──
 # Set INSTAGRAM_SESSION_ID / TOUTATIS_SESSION_ID on the worker to enable scans.
@@ -83,7 +109,7 @@ RUN git clone --depth 1 https://github.com/p1ngul1n0/blackbird /opt/blackbird \
     && pip install --no-cache-dir -r /opt/blackbird/requirements.txt \
     && chmod +x /opt/blackbird/blackbird.py \
     && curl -fsSL -o /opt/blackbird/data/wmn-data.json \
-         https://raw.githubusercontent.com/WebBreacher/WhatsMyName/main/wmn-data.json \
+         "https://raw.githubusercontent.com/WebBreacher/WhatsMyName/${WMN_DATA_COMMIT}/wmn-data.json" \
     && test -s /opt/blackbird/data/wmn-data.json \
     && mkdir -p /opt/blackbird/results /opt/blackbird/logs \
     || echo "WARNING: blackbird install failed"
@@ -92,9 +118,9 @@ COPY osint-worker/ /app/
 
 # Final import smoke (catches COPY overwriting nothing; packages must resolve)
 RUN python -c "\
-import ignorant, toutatis, holehe, ghunt, h8mail; \
+import toutatis, ghunt, h8mail, shutil; \
 from runners import resolve_ignorant, resolve_toutatis, resolve_holehe, resolve_ghunt, resolve_h8mail, probe_tools; \
-assert resolve_ignorant(), 'ignorant not resolvable'; \
+assert resolve_ignorant() not in (None, 'python-module'), resolve_ignorant(); \
 assert resolve_toutatis(), 'toutatis not resolvable'; \
 assert resolve_holehe(), 'holehe not resolvable'; \
 assert resolve_ghunt(), 'ghunt not resolvable'; \
@@ -107,12 +133,15 @@ assert p['ghunt']['package_installed'] is True, p['ghunt']; \
 assert p['h8mail']['available'] is True, p['h8mail']; \
 assert p['exiftool']['available'] is True, p['exiftool']; \
 assert p['phone_intel']['available'] is True, p['phone_intel']; \
+assert p['whatsmyname']['available'] is True, p['whatsmyname']; \
+assert resolve_holehe() not in (None, 'python-module'), resolve_holehe(); \
+assert shutil.which('phoneinfoga'), 'phoneinfoga binary missing'; \
 print('OSINT engines OK:', p['version'])"
 
 RUN groupadd -r appuser && \
     useradd -r -g appuser -s /sbin/nologin -m -d /home/appuser appuser && \
     mkdir -p /opt/spiderfoot /home/appuser/.malfrats/ghunt /opt/h8mail-breaches && \
-    chown -R appuser:appuser /app /home/appuser /opt/blackbird /opt/spiderfoot /opt/h8mail-breaches
+    chown -R appuser:appuser /app /home/appuser /opt/blackbird /opt/spiderfoot /opt/h8mail-breaches /opt/wmn
 
 USER appuser
 

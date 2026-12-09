@@ -18,6 +18,9 @@
   let _activeTab = 'summary';
   let _activeSubtab = 'scan';
   let _accountFilter = { source: 'all', category: 'all' };
+  let _sweepFilter = { status: 'found', source: 'all', sort: 'confidence', hideFp: true };
+  let _sightingsMap = null;
+  let _sightingsLayer = null;
   let _selectedEngines = new Set(['maigret']);
   let _testImageFile = null;
   let _testImageThumbUrl = null;
@@ -102,6 +105,9 @@
     exportPhoneResultsCSV,
     exportPhoneResultsJSON,
     sendPhoneToTrape,
+    applySweepFilter,
+    exportSweepCsv,
+    applySightingsFilter,
   };
 
   // ── Helpers ────────────────────────────────────────────────────────
@@ -230,6 +236,8 @@
         openScan(val);
       } else if (act === 'trape-imessage') {
         sendTrapeViaIMessage(val, extra, btn.getAttribute('data-osint-lure') || '');
+      } else if (act === 'export-sweep') {
+        exportSweepCsv();
       }
     });
     _bindImageDropzone({
@@ -246,6 +254,10 @@
       inputId: 'osintScanImageFile',
       dropzoneId: null,
       onFile: (file) => _setScanImageFile(file),
+    });
+    ['osintSightSource', 'osintSightFrom', 'osintSightTo', 'osintSightArea'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('change', () => applySightingsFilter());
     });
     const batchFileInput = $('osintPhoneBatchFile');
     if (batchFileInput) {
@@ -463,7 +475,7 @@
     const authOk = _toolStatus.worker_auth_ok === true;
     const ready = _toolStatus.ready_for_scans === true;
     const trape = _toolStatus.trape || {};
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     const live = engines.filter(id => _engineAvailable(_toolStatus[id]));
     const pending = [];
     if ((_toolStatus.toutatis || {}).package_installed && !_engineAvailable(_toolStatus.toutatis)) {
@@ -511,7 +523,7 @@
     const container = $('osintEnginePills');
     if (!container || !_toolStatus) return;
 
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     container.innerHTML = engines.map(eng => {
       const info = _toolStatus[eng] || {};
       const available = _engineAvailable(info);
@@ -561,6 +573,7 @@
       { id: 'tookie', cat: 'username', needs: 'Username / Handle', name: '🚀 Tookie-OSINT V4', rank: '#1 Top Rank', desc: 'High-speed username discovery across 300+ platforms with optional -W deep web scrape.' },
       { id: 'sherlock', cat: 'username', needs: 'Username / Handle', name: '🔎 Sherlock', rank: '#2 Rank', desc: 'Cross-checks username registrations across 400+ major social & forum networks.' },
       { id: 'maigret', cat: 'username', needs: 'Username / Handle', name: '🕵️ Maigret', rank: 'Core Engine', desc: 'Deep profile search across up to 1,500+ sites with bio parsing & linked ID extraction.' },
+      { id: 'whatsmyname', cat: 'username', needs: 'Username / Handle', name: '🪪 WhatsMyName', rank: 'Dataset', desc: 'Checks the pinned WhatsMyName dataset. Hits are scored with Maigret and flagged when sources disagree.' },
       { id: 'blackbird', cat: 'username', needs: 'Username or Email', name: '🐦 Blackbird', rank: 'Email/User', desc: 'WhatsMyName rapid username & email footprinting with zero-noise filtering.' },
       { id: 'spiderfoot', cat: 'phone', needs: 'Email / Phone / Name', name: '🕷️ SpiderFoot', rank: 'OSINT Suite', desc: 'Multi-source entity graph linking emails, phones, names, domains, and profiles.' },
       { id: 'ignorant', cat: 'phone', needs: 'Phone Number', name: '📱 Ignorant', rank: 'Phone Check', desc: 'Silent phone check on Instagram, Snapchat & Amazon (never texts the subject).' },
@@ -698,7 +711,7 @@
 
     if (mode === 'full') {
       _selectedEngines.clear();
-      if (users || name) ['maigret', 'tookie', 'sherlock', 'blackbird'].forEach(e => _selectedEngines.add(e));
+      if (users || name) ['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird'].forEach(e => _selectedEngines.add(e));
       if (email && email.includes('@')) {
         ['holehe', 'h8mail', 'blackbird'].forEach(e => _selectedEngines.add(e));
         if (_engineAvailable(_toolStatus?.ghunt)) _selectedEngines.add('ghunt');
@@ -709,7 +722,7 @@
       if (!_selectedEngines.size) _selectedEngines.add('maigret');
       toast('Armed Full Skip-Trace packages for your entered clues', 'success');
     } else if (mode === 'alias') {
-      _selectedEngines = new Set(['maigret', 'tookie', 'sherlock', 'blackbird', 'instaloader']);
+      _selectedEngines = new Set(['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird', 'instaloader']);
       if (_engineAvailable(_toolStatus?.toutatis)) _selectedEngines.add('toutatis');
       _spotlightFields(['osintUsernamesField']);
       $('osintUsernames')?.focus();
@@ -745,7 +758,7 @@
   }
 
   function selectAllReadyEngines() {
-    const engines = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
+    const engines = ['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'hibf', 'toutatis', 'instaloader', 'exiftool', 'ghunt', 'h8mail'];
     const ready = engines.filter(e => !_toolStatus || _engineAvailable(_toolStatus[e]));
     _selectedEngines = new Set(ready.length ? ready : ['maigret']);
     _updateEngineChips();
@@ -911,7 +924,7 @@
       const existing = ($('osintUsernames').value || '').split(',').map(s => s.trim()).filter(Boolean);
       if (!existing.includes(val)) existing.push(val);
       $('osintUsernames').value = existing.join(', ');
-      ['maigret', 'tookie', 'instaloader'].forEach(e => _selectedEngines.add(e));
+      ['maigret', 'whatsmyname', 'tookie', 'instaloader'].forEach(e => _selectedEngines.add(e));
       if (_engineAvailable(_toolStatus?.toutatis)) _selectedEngines.add('toutatis');
     }
     _updateEngineChips();
@@ -1102,11 +1115,12 @@
       tookie: ['Username / Handle', 'e.g. jsmith239', '🚀 Tookie-OSINT V4 sweeps 300+ social sites for a username. Toggle -W below for deeper web scraping.'],
       sherlock: ['Username / Handle', 'e.g. jsmith239', '🔎 Sherlock cross-checks a username across 400+ platforms. Adjust timeout or include NSFW sites below.'],
       maigret: ['Username / Handle', 'e.g. jsmith239', '🕵️ Maigret runs deep profile searches & bio parsing across up to 1,500+ sites. Pick site coverage below.'],
+      whatsmyname: ['Username / Handle', 'e.g. jsmith239', '🪪 WhatsMyName checks the pinned public dataset. Each site is marked found, absent, rate-limited, or uncertain. Unverified lead.'],
       blackbird: ['Username or Email', 'e.g. jsmith239 or subject@email.com', '🐦 Blackbird checks WhatsMyName sources using either a username or email address.'],
       spiderfoot: ['Email, Phone, Name, or Handle', 'e.g. subject@email.com or +12395550100', '🕷️ SpiderFoot builds a multi-source entity graph linking accounts, emails, phones & names.'],
       ignorant: ['Target Phone Number', 'e.g. +12395550100', '📱 Ignorant checks Instagram, Snapchat & Amazon phone registrations silently — never texts the subject.'],
       phone_intel: ['Target Phone Number', 'e.g. +12395550100', '📞 Unified Phone Intel Suite checks carrier, VoIP/burner risk, Reddit/GitHub/Hudson Rock/Tellows, area-code region & 5-category dorks.'],
-      holehe: ['Target Email Address', 'e.g. subject@email.com', '✉️ Holehe checks where an email is registered (35 fast sites or all 120+ sites) — never emails the subject.'],
+      holehe: ['Target Email Address', 'e.g. subject@email.com', '✉️ Holehe runs as its own program. Quick mode skips password-recovery sites. Every answered site shows registered, absent, rate-limited, or error. It never emails the subject.'],
       ghunt: ['Target Google / Gmail Address', 'e.g. subject@gmail.com', '🔎 GHunt checks Google Maps reviews, GAIA ID & linked Google services for a Gmail address.'],
       h8mail: ['Target Email Address', 'e.g. subject@email.com', '🕳️ h8mail checks data breach & dump sources for an email address (passwords are never logged).'],
       hibf: ['Target License Plate', 'e.g. ABC1234', '🚘 HIBF queries Have I Been Flocked public law-enforcement search audit logs for a plate.'],
@@ -1182,8 +1196,8 @@
       wrap.innerHTML = `<div class="osint-cli-group">
         <div class="osint-cli-group-head"><strong>Holehe Coverage</strong><code>35 quick vs 120+ all</code></div>
         <div class="osint-pill-row">
-          <button type="button" class="osint-flag-pill ${!_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', false)">⚡ Quick 35 Key Sites</button>
-          <button type="button" class="osint-flag-pill ${_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', true)">🔥 All 120+ Sites</button>
+          <button type="button" class="osint-flag-pill ${!_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', false)">⚡ Quick — skip password recovery</button>
+          <button type="button" class="osint-flag-pill ${_cliOptions.holehe_all_modules ? 'active' : ''}" onclick="SLOSINT.setCliOption('holehe_all_modules', true)">🔥 Include password-recovery sites</button>
         </div>
       </div>`;
     } else if (engine === 'spiderfoot') {
@@ -1218,9 +1232,10 @@
       case 'sherlock': return `sherlock --csv --no-color --timeout ${shTimeout}${shNsfw} ${handle}`;
       case 'blackbird': return `python blackbird.py --json --no-update${bbNsfw} ${email !== '<email>' ? '--email ' + email : '--username ' + handle}`;
       case 'spiderfoot': return `sf.py -s ${sfTarget} -o json -q${sfDeep ? '' : ' -m sfp_accounts,sfp_social_media,sfp_names,sfp_phone,…'}`;
-      case 'ignorant': return `# module  ignorant.core → phone ${phone} (${Array.from(_ignorantPlatforms).join(' / ')})`;
-      case 'phone_intel': return `# module  phone_intel → ${phone} (carrier + burner + dorks + Reddit/GitHub/HudsonRock/Tellows + OSM)`;
-      case 'holehe': return `# module  holehe.core → ${email} (${hhAll ? 'all 120+ modules' : 'quick 35 sites'}, 3 concurrent)`;
+      case 'ignorant': return `ignorant <country_code> <national> --no-color --no-clear -T 20  # ${Array.from(_ignorantPlatforms).join(' / ')}; no SMS`;
+      case 'phone_intel': return `phoneinfoga scan -n ${phone}  # merged into phone intel; no call or text`;
+      case 'whatsmyname': return `# dataset WhatsMyName ${handle} (pinned CC BY-SA 4.0, concurrency 6)`;
+      case 'holehe': return `holehe ${email} --no-color --no-clear -C -T ${hhAll ? '12' : '8'}${hhAll ? '' : ' --no-password-recovery'}`;
       case 'ghunt': return `ghunt email ${email} --json <out.json>`;
       case 'h8mail': return `h8mail -t ${email} -j <out.json>`;
       case 'hibf': return `# HTTPS   POST haveibeenflocked.com/api/search/text (plate ${plate} hashed)`;
@@ -1261,7 +1276,7 @@
     const deep = $('osintDeepScan')?.checked || false;
     const topSites = $('osintTopSites')?.value || (deep ? '800' : '80');
     const ctx = { handle, email, phone, plate, img, deep, topSites };
-    const order = ['maigret', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'ghunt', 'h8mail', 'hibf', 'toutatis', 'instaloader', 'exiftool'];
+    const order = ['maigret', 'whatsmyname', 'tookie', 'sherlock', 'blackbird', 'spiderfoot', 'ignorant', 'phone_intel', 'holehe', 'ghunt', 'h8mail', 'hibf', 'toutatis', 'instaloader', 'exiftool'];
     const cmds = order.filter(e => _selectedEngines.has(e)).map(e => _formatEngineCliLine(e, ctx)).filter(Boolean);
     el.textContent = cmds.length ? cmds.join('\n') : '# Select at least one package';
   }
@@ -1573,7 +1588,8 @@
       </div>
       <div class="osint-detail-tabs">
         <div class="osint-detail-tab ${_activeTab === 'summary' ? 'active' : ''}" onclick="SLOSINT.switchTab('summary')">Summary</div>
-        <div class="osint-detail-tab ${_activeTab === 'accounts' ? 'active' : ''}" onclick="SLOSINT.switchTab('accounts')">Accounts (${scan.total_accounts || 0})</div>
+        <div class="osint-detail-tab ${_activeTab === 'accounts' ? 'active' : ''}" onclick="SLOSINT.switchTab('accounts')">Sites (${(scan.site_results || scan.accounts || []).length})</div>
+        <div class="osint-detail-tab ${_activeTab === 'sightings' ? 'active' : ''}" onclick="SLOSINT.switchTab('sightings')">Sightings (${(scan.sightings || scan.geo_points || []).length})</div>
         <div class="osint-detail-tab ${_activeTab === 'entities' ? 'active' : ''}" onclick="SLOSINT.switchTab('entities')">Entities (${scan.total_entities || 0})</div>
         <div class="osint-detail-tab ${_activeTab === 'risk' ? 'active' : ''}" onclick="SLOSINT.switchTab('risk')">Risk</div>
         <div class="osint-detail-tab ${_activeTab === 'progress' ? 'active' : ''}" onclick="SLOSINT.switchTab('progress')">Engines</div>
@@ -1582,6 +1598,7 @@
         ${_renderTabContent()}
       </div>
     `;
+    if (_activeTab === 'sightings') _mountDetailSightingsMap();
   }
 
   function switchTab(tab) {
@@ -1600,6 +1617,7 @@
     switch (_activeTab) {
       case 'summary': return _renderSummary(scan);
       case 'accounts': return _renderAccounts(scan);
+      case 'sightings': return _renderSightingsDetail(scan);
       case 'entities': return _renderEntities(scan);
       case 'risk': return _renderRisk(scan);
       case 'progress': return _renderProgress(scan);
@@ -1728,58 +1746,127 @@
     return html;
   }
 
+  function _sweepRows(scan) {
+    const sites = Array.isArray(scan.site_results) ? scan.site_results : [];
+    if (sites.length) return sites;
+    return (scan.accounts || []).map(acct => ({
+      site: acct.platform,
+      url: acct.url || '',
+      identifier: acct.username || '',
+      identifier_kind: acct.username ? 'username' : 'other',
+      status: 'found',
+      confidence: acct.confidence === 'uncertain' ? 40 : 70,
+      source: acct.source,
+      sources: [acct.source].filter(Boolean),
+      category: acct.category || 'other',
+      false_positive: false,
+    }));
+  }
+
+  function applySweepFilter() {
+    _sweepFilter.status = $('osintSweepStatus')?.value || 'found';
+    _sweepFilter.source = $('osintSweepSource')?.value || 'all';
+    _sweepFilter.sort = $('osintSweepSort')?.value || 'confidence';
+    _sweepFilter.hideFp = !!$('osintSweepHideFp')?.checked;
+    _activeTab = 'accounts';
+    _renderDetail();
+  }
+
+  function exportSweepCsv() {
+    const scan = _activeScan;
+    if (!scan) { toast('Open a scan first', 'error'); return; }
+    const rows = _filterSweepRows(_sweepRows(scan));
+    const escCsv = (v) => {
+      let s = String(v ?? '').replace(/\r?\n/g, ' ');
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
+    const header = ['Site', 'Status', 'Confidence', 'Sources', 'URL', 'Category', 'False_Positive', 'Reason'];
+    const lines = rows.map(r => [
+      r.site, r.status, r.confidence, (r.sources || [r.source]).join('|'),
+      r.url || '', r.category || '', r.false_positive ? 'yes' : 'no', r.false_positive_reason || '',
+    ].map(escCsv).join(','));
+    const csv = [header.join(','), ...lines].join('\n');
+    const blob = new Blob([(window.slRedactKeys ? window.slRedactKeys(csv) : csv)], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `shamrock_osint_sites_${Date.now()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  function _filterSweepRows(rows) {
+    const status = _sweepFilter.status || 'found';
+    const source = _sweepFilter.source || 'all';
+    let filtered = rows.slice();
+    if (status !== 'all') filtered = filtered.filter(r => r.status === status);
+    if (source !== 'all') filtered = filtered.filter(r => r.source === source || (r.sources || []).includes(source));
+    if (_sweepFilter.hideFp) filtered = filtered.filter(r => !r.false_positive);
+    const sort = _sweepFilter.sort || 'confidence';
+    filtered.sort((a, b) => {
+      if (sort === 'site') return String(a.site || '').localeCompare(String(b.site || ''));
+      if (sort === 'source') return String(a.source || '').localeCompare(String(b.source || ''));
+      return (Number(b.confidence) || 0) - (Number(a.confidence) || 0);
+    });
+    return filtered;
+  }
+
   function _renderAccounts(scan) {
-    const accounts = scan.accounts || [];
-    if (!accounts.length) {
-      return `<div class="osint-empty"><div class="empty-icon">📭</div><div class="empty-text">No accounts discovered</div></div>`;
+    const rows = _sweepRows(scan);
+    if (!rows.length) {
+      return `<div class="osint-empty"><div class="empty-icon">📭</div><div class="empty-text">No site checks yet. Run Maigret, WhatsMyName, or Holehe to fill this list.</div></div>`;
     }
-
-    // Toolbar
-    const sources = [...new Set(accounts.map(a => a.source))];
-    const categories = [...new Set(accounts.map(a => a.category).filter(Boolean))];
-
-    const srcFilter = _accountFilter.source || 'all';
-    const catFilter = _accountFilter.category || 'all';
-    let html = `<div class="osint-accounts-toolbar">
-      <select onchange="SLOSINT.switchTab('accounts')" oninput="/* sync below */" id="osintAcctSrcSel">
-        <option value="all">All Sources</option>
-        ${sources.map(s => `<option value="${s}" ${srcFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
-      </select>
-      <select onchange="SLOSINT.switchTab('accounts')" id="osintAcctCatSel">
-        <option value="all">All Categories</option>
-        ${categories.map(c => `<option value="${c}" ${catFilter === c ? 'selected' : ''}>${c}</option>`).join('')}
-      </select>
-      <span style="font-size:0.65rem;color:var(--osint-muted);margin-left:auto">${accounts.length} total</span>
-    </div>`;
-
-    // Filter
-    let filtered = accounts;
-    if (srcFilter !== 'all') filtered = filtered.filter(a => a.source === srcFilter);
-    if (catFilter !== 'all') filtered = filtered.filter(a => a.category === catFilter);
-
-    html += `<div class="osint-accounts-grid">`;
-    filtered.slice(0, 100).forEach((acct, idx) => {
-      const icon = _platformIcon(acct.platform);
-      html += `<div class="osint-account-card">
+    const sources = [...new Set(rows.flatMap(r => r.sources || [r.source]).filter(Boolean))];
+    const statuses = ['found', 'uncertain', 'not_found', 'rate_limited', 'error', 'skipped', 'all'];
+    const filtered = _filterSweepRows(rows);
+    let html = `<p class="osint-unverified-note">Unverified leads. A found row is a site claim, not proof of identity. Disagreeing sources are marked false-positive candidates.</p>
+    <div class="osint-accounts-toolbar osint-sweep-toolbar">
+      <label>Status
+        <select id="osintSweepStatus" onchange="SLOSINT.applySweepFilter()">
+          ${statuses.map(s => `<option value="${s}" ${_sweepFilter.status === s ? 'selected' : ''}>${s === 'all' ? 'All statuses' : s.replace('_', ' ')}</option>`).join('')}
+        </select>
+      </label>
+      <label>Source
+        <select id="osintSweepSource" onchange="SLOSINT.applySweepFilter()">
+          <option value="all">All sources</option>
+          ${sources.map(s => `<option value="${_esc(s)}" ${_sweepFilter.source === s ? 'selected' : ''}>${_esc(s)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Sort
+        <select id="osintSweepSort" onchange="SLOSINT.applySweepFilter()">
+          <option value="confidence" ${_sweepFilter.sort === 'confidence' ? 'selected' : ''}>Confidence</option>
+          <option value="site" ${_sweepFilter.sort === 'site' ? 'selected' : ''}>Site</option>
+          <option value="source" ${_sweepFilter.sort === 'source' ? 'selected' : ''}>Source</option>
+        </select>
+      </label>
+      <label class="osint-sight-check"><input type="checkbox" id="osintSweepHideFp" ${_sweepFilter.hideFp ? 'checked' : ''} onchange="SLOSINT.applySweepFilter()" /> Hide likely false positives</label>
+      <button type="button" class="dossier-act-btn" data-osint-act="export-sweep">Export CSV</button>
+      <span class="osint-sweep-count">${filtered.length} of ${rows.length}</span>
+    </div>
+    <div class="osint-accounts-grid">`;
+    filtered.slice(0, 150).forEach(row => {
+      const icon = _platformIcon(row.site);
+      const sourcesLabel = (row.sources || [row.source]).filter(Boolean).join(' + ');
+      const pivotKind = row.identifier_kind === 'email' ? 'email' : (row.identifier_kind === 'phone' ? 'phone' : 'username');
+      const pivotValue = row.identifier || '';
+      html += `<div class="osint-account-card osint-site-card status-${_esc(row.status || 'unknown')}${row.false_positive ? ' is-fp' : ''}">
         <div class="acct-icon">${icon}</div>
         <div class="acct-info">
-          <div class="acct-platform">${_esc(acct.platform)}</div>
-          <div class="acct-url" title="${_attr(acct.url)}">${_esc(acct.url || acct.username || '')}</div>
+          <div class="acct-platform">${_esc(row.site || 'Site')} <span class="osint-status-pill status-${_esc(row.status || 'unknown')}">${_esc(row.status || 'unknown')}</span></div>
+          <div class="acct-url" title="${_attr(row.url)}">${_esc(row.url || row.identifier || '')}</div>
+          <div class="osint-site-meta">Confidence ${Number(row.confidence) || 0} · ${_esc(sourcesLabel)}${row.false_positive_reason ? ' · ' + _esc(row.false_positive_reason) : ''}</div>
         </div>
-        <span class="acct-source">${_esc(acct.source)}</span>
         <div class="acct-actions">
-          ${acct.username ? `<button type="button" data-osint-act="pivot" data-osint-kind="username" data-osint-value="${_attr(acct.username)}" title="Pivot handle into scanner">🔄</button>` : ''}
-          ${/^https?:\/\//i.test(acct.url || '') ? `<button type="button" data-osint-act="open-url" data-osint-value="${_attr(acct.url)}" title="Open">↗</button>` : ''}
-          <button type="button" data-osint-act="copy" data-osint-value="${_attr(acct.url || '')}" title="Copy">📋</button>
+          ${pivotValue ? `<button type="button" data-osint-act="pivot" data-osint-kind="${_attr(pivotKind)}" data-osint-value="${_attr(pivotValue)}" title="Pivot into another search">Pivot</button>` : ''}
+          ${/^https?:\/\//i.test(row.url || '') ? `<button type="button" data-osint-act="open-url" data-osint-value="${_attr(row.url)}" title="Open">Open</button>` : ''}
+          <button type="button" data-osint-act="copy" data-osint-value="${_attr(row.url || row.site || '')}" title="Copy">Copy</button>
         </div>
       </div>`;
     });
     html += `</div>`;
-
-    if (filtered.length > 100) {
-      html += `<div style="text-align:center;font-size:0.68rem;color:var(--osint-muted);margin-top:8px">Showing 100 of ${filtered.length} — export for full list</div>`;
+    if (filtered.length > 150) {
+      html += `<div class="osint-sweep-count">Showing 150 of ${filtered.length}. Export CSV for the full list.</div>`;
     }
-
     return html;
   }
 
@@ -2096,6 +2183,9 @@
       }
     } else if (subtab === 'geo') {
       _renderGeoPointsList();
+      if (_sightingsMap) {
+        setTimeout(() => { try { _sightingsMap.invalidateSize(); } catch (_) {} }, 120);
+      }
     } else if (subtab === 'trape') {
       _loadTrapeSessions();
     }
@@ -2209,12 +2299,16 @@
     }
   }
 
-  function _withSkipMeta(phone, label, fallbackSubjectId) {
+  function _withSkipMeta(phone, label, fallbackSubjectId, fallbackSubjectType) {
     const known = _skipPhoneByDigits.get(_phoneDigits(phone)) || {};
+    const subjectType = known.subject_type || known.role || fallbackSubjectType || null;
+    const role = (subjectType === 'indemnitor' || subjectType === 'defendant') ? subjectType : null;
     return {
       phone,
       label: label || known.label || null,
       subject_id: fallbackSubjectId || known.subject_id || null,
+      subject_type: role,
+      role,
       county: known.county || null,
       status: known.status || null,
     };
@@ -2225,7 +2319,12 @@
       const phone = ($('osintPhoneSingleInput')?.value || '').trim();
       const label = ($('osintPhoneSingleLabel')?.value || '').trim();
       if (!phone) return [];
-      return [_withSkipMeta(phone, label || _loadedSubject?.full_name || null, _loadedSubject?.subject_id || null)];
+      return [_withSkipMeta(
+        phone,
+        label || _loadedSubject?.full_name || null,
+        _loadedSubject?.subject_id || null,
+        _loadedSubject?.subject_type || null,
+      )];
     }
     const raw = ($('osintPhoneBatchInput')?.value || '').trim();
     if (!raw) return [];
@@ -2263,7 +2362,7 @@
     if (outBox) {
       outBox.innerHTML = `<div class="osint-empty" style="padding:36px 16px">
         <span class="osint-spinner" aria-hidden="true" style="width:24px;height:24px"></span>
-        <div class="empty-text" style="margin-top:12px">Running silent phone recon on ${items.length} number${items.length > 1 ? 's' : ''} (zero SMS/alerts sent)…</div>
+        <div class="empty-text" style="margin-top:12px">Checking format, carrier, line type, and public footprint for ${items.length} number${items.length > 1 ? 's' : ''}. No call or text is sent.</div>
       </div>`;
     }
 
@@ -2424,6 +2523,8 @@
         ['Area-Code Region', meta.location || meta.region_code || '—'],
         ['Timezone', (meta.timezones || []).join(', ') || '—'],
         ['Carrier Source', meta.carrier_provider || 'phonenumbers'],
+        ['PhoneInfoga', (checks.phoneinfoga && checks.phoneinfoga.status) || 'not run'],
+        ['Carrier agreement', (checks.phoneinfoga && checks.phoneinfoga.agreement) || '—'],
       ].map(([k, v]) => `<div class="osint-exif-kv"><div class="osint-exif-kv-label">${_esc(k)}</div><div class="osint-exif-kv-val">${_esc(String(v))}</div></div>`).join('');
 
       const igHtml = row.ignorant
@@ -2453,6 +2554,13 @@
             </div>
           </div>`
         : '';
+
+      const pinfo = checks.phoneinfoga || {};
+      const piHtml = `<div class="osint-phone-source-box">
+            <div class="osint-phone-source-head"><span>📡 PhoneInfoga footprint</span><span>${_esc(pinfo.status || 'unavailable')}</span></div>
+            <div style="color:var(--osint-muted)">Carrier ${ _esc(pinfo.carrier || '—') } · line ${ _esc(pinfo.line_type || '—') } · ${pinfo.footprint_count || 0} footprint link(s) · ${pinfo.reputation_count || 0} reputation link(s)</div>
+            <div class="osint-site-meta">${pinfo.agreement === 'conflict' ? 'Carrier disagrees with the offline parse. Both values are kept.' : 'Merged into this card. No call or text.'}</div>
+          </div>`;
 
       const mentionsHtml = (checks.reddit || checks.github)
         ? `<div class="osint-phone-source-box">
@@ -2491,11 +2599,11 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="osint-burner-badge ${_esc(risk)}">${riskLabel}</span>
             <button type="button" class="dossier-act-btn" data-osint-act="pivot" data-osint-kind="phone" data-osint-value="${_attr(meta.e164 || row.phone)}">🔄 Full Skip-Trace</button>
-            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-kind="${_attr(row.role || 'defendant')}" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
+            <button type="button" class="dossier-act-btn" data-osint-act="trape-phone" data-osint-kind="${_attr(row.subject_type || row.role || '')}" data-osint-value="${_attr(meta.e164 || row.phone)}" data-osint-extra="${_attr(row.label || '')}">📍 Location Lure</button>
           </div>
         </div>
         <div class="osint-exif-summary-grid">${kvCards}</div>
-        <div class="osint-phone-mentions-grid">${igHtml}${hrHtml}${repHtml}${mentionsHtml}</div>
+        <div class="osint-phone-mentions-grid">${piHtml}${igHtml}${hrHtml}${repHtml}${mentionsHtml}</div>
         ${dorkBlocks}
       </div>`;
     }).join('');
@@ -2546,44 +2654,170 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
-  function _renderGeoPointsList() {
-    const container = $('osintGeoPointsList');
-    if (!container) return;
+  function _scanSightings(scan) {
+    const rows = Array.isArray(scan.sightings) && scan.sightings.length
+      ? scan.sightings
+      : (scan.geo_points || []);
+    return rows.map(pt => ({
+      ...pt,
+      subject_type: pt.subject_type || scan.subject_type || '',
+      subject_id: pt.subject_id || scan.subject_id || '',
+      subject: scan.full_name || scan.subject_id || 'Scan',
+      scanId: scan._id,
+      source: pt.source || 'exiftool',
+      kind: pt.kind || (pt.source === 'phone_intel' ? 'area_code' : (pt.source === 'exiftool' ? 'photo_gps' : 'post')),
+      confidence: pt.confidence || (pt.source === 'exiftool' ? 'high' : (pt.source === 'phone_intel' ? 'low' : 'medium')),
+      confidence_score: pt.confidence_score || (pt.source === 'exiftool' ? 90 : (pt.source === 'phone_intel' ? 25 : 55)),
+    }));
+  }
 
-    const points = [];
-    for (const scan of (_scans || [])) {
-      const subject = scan.full_name || scan.scan_params?.image_filename || scan.subject_id || 'Scan';
-      for (const pt of (scan.geo_points || [])) {
-        if (pt && pt.latitude != null && pt.longitude != null) {
-          points.push({ ...pt, scanId: scan._id, subject, createdAt: scan.created_at });
-        }
-      }
+  function _sightingFilters() {
+    return {
+      source: $('osintSightSource')?.value || 'all',
+      from: $('osintSightFrom')?.value || '',
+      to: $('osintSightTo')?.value || '',
+      includeArea: !!$('osintSightArea')?.checked,
+    };
+  }
+
+  function _filterSightings(rows) {
+    const f = _sightingFilters();
+    const loadedType = $('osintSubjectType')?.value || '';
+    const loadedId = ($('osintSubjectId')?.value || '').trim();
+    return rows.filter(pt => {
+      if (loadedId && String(pt.subject_id || '') && String(pt.subject_id) !== loadedId) return false;
+      if (loadedId && loadedType && pt.subject_type && pt.subject_type !== loadedType) return false;
+      if (pt.kind === 'area_code' && !f.includeArea) return false;
+      if (f.source !== 'all' && String(pt.source || '') !== f.source) return false;
+      const observed = _observedDay(pt.observed_at);
+      if ((f.from || f.to) && !observed) return false;
+      if (f.from && observed && observed < f.from) return false;
+      if (f.to && observed && observed > f.to) return false;
+      return true;
+    });
+  }
+
+  function applySightingsFilter() {
+    _renderSightingsBoard();
+    if (_activeTab === 'sightings' && _activeScan) _renderDetail();
+  }
+
+  function _plotCoords(pt) {
+    if (!pt || pt.plotted === false || pt.kind === 'address') return null;
+    const rawLat = pt.latitude;
+    const rawLon = pt.longitude;
+    if (rawLat === null || rawLat === undefined || rawLat === '') return null;
+    if (rawLon === null || rawLon === undefined || rawLon === '') return null;
+    const lat = Number(rawLat);
+    const lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return { lat, lon };
+  }
+
+  function _observedDay(value) {
+    let text = String(value || '').trim();
+    if (text.length >= 10 && text[4] === ':' && text[7] === ':') {
+      text = text.slice(0, 4) + '-' + text.slice(5, 7) + '-' + text.slice(8);
     }
+    return text.slice(0, 10);
+  }
 
+  function _sightingCard(pt) {
+    const coordsPair = _plotCoords(pt);
+    const lat = coordsPair ? coordsPair.lat : NaN;
+    const lon = coordsPair ? coordsPair.lon : NaN;
+    const plotted = !!coordsPair;
+    const coords = plotted ? `${lat.toFixed(5)}, ${lon.toFixed(5)}` : 'No coordinates';
+    const observedDay = _observedDay(pt.observed_at);
+    const when = observedDay.length === 10 ? observedDay : 'Time unknown';
+    const who = `${pt.subject_type || 'subject'} ${pt.subject_id || ''}`.trim();
+    const mapUrl = plotted
+      ? `https://www.google.com/maps?q=${encodeURIComponent(`${lat},${lon}`)}`
+      : (pt.label ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pt.label)}` : '');
+    return `<div class="osint-exif-gps-card">
+      <div style="min-width:0;flex:1">
+        <div class="osint-sight-title">${_esc(pt.label || coords)} <span class="osint-status-pill">${_esc(pt.confidence || 'unknown')}</span></div>
+        <div class="osint-site-meta">${_esc(coords)} · ${_esc(pt.source || 'unknown')} · ${_esc(pt.kind || 'point')} · ${_esc(when)}</div>
+        <div class="osint-site-meta">${_esc(who)}${pt.context ? ' · ' + _esc(pt.context) : ''}</div>
+      </div>
+      <div class="acct-actions">
+        ${mapUrl ? `<a href="${_attr(mapUrl)}" target="_blank" rel="noopener" class="dossier-act-btn">Map</a>` : ''}
+        ${pt.scanId ? `<button type="button" class="dossier-act-btn" data-osint-act="open-scan" data-osint-value="${_attr(pt.scanId)}">Open scan</button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  function _mountLeaflet(elementId, points) {
+    if (typeof window.L === 'undefined') return null;
+    const el = $(elementId);
+    if (!el) return null;
+    const plotted = points.map(pt => ({ pt, coords: _plotCoords(pt) })).filter(row => row.coords);
+    if (!plotted.length) {
+      el.innerHTML = '<div class="osint-empty"><div class="empty-text">No coordinates to plot for this filter. Address-only leads stay in the list.</div></div>';
+      return null;
+    }
+    const map = window.L.map(elementId, { zoomControl: true }).setView([plotted[0].coords.lat, plotted[0].coords.lon], 8);
+    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; OpenStreetMap',
+    }).addTo(map);
+    const bounds = [];
+    plotted.forEach(({ pt, coords }) => {
+      const lat = coords.lat;
+      const lon = coords.lon;
+      const color = pt.confidence === 'high' ? '#34d399' : (pt.confidence === 'low' ? '#fbbf24' : '#60a5fa');
+      const marker = window.L.circleMarker([lat, lon], {
+        radius: 8, color, weight: 2, fillColor: color, fillOpacity: 0.85,
+      }).addTo(map);
+      marker.bindPopup(
+        `<strong>${_esc(pt.label || 'Sighting')}</strong><br>${_esc(pt.source || '')} · ${_esc(pt.kind || '')}<br>${_esc(String(pt.observed_at || 'time unknown'))}<br>Confidence ${_esc(String(pt.confidence || ''))}`
+      );
+      bounds.push([lat, lon]);
+    });
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [24, 24] });
+    setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 80);
+    return map;
+  }
+
+  function _renderSightingsBoard() {
+    const container = $('osintGeoPointsList');
+    const points = _filterSightings((_scans || []).flatMap(_scanSightings));
+    if (_sightingsMap) {
+      try { _sightingsMap.remove(); } catch (_) {}
+      _sightingsMap = null;
+    }
+    const mapEl = $('osintSightingsMap');
+    if (mapEl) mapEl.innerHTML = '';
     if (!points.length) {
-      container.innerHTML = `<div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No geolocation points discovered yet. Upload a GPS-tagged photo or run an OSINT scan to populate.</div></div>`;
+      if (container) {
+        container.innerHTML = `<div class="osint-empty"><div class="empty-icon">📍</div><div class="empty-text">No sightings for this subject and filter. Upload a GPS-tagged photo or run a sweep that returns coordinates.</div></div>`;
+      }
       return;
     }
+    if (container) {
+      container.innerHTML = points.map(_sightingCard).join('');
+    }
+    _sightingsMap = _mountLeaflet('osintSightingsMap', points);
+  }
 
-    container.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">` + points.map(pt => {
-      const lat = Number(pt.latitude);
-      const lon = Number(pt.longitude);
-      const coords = (Number.isFinite(lat) && Number.isFinite(lon))
-        ? `${lat.toFixed(6)}, ${lon.toFixed(6)}`
-        : `${pt.latitude}, ${pt.longitude}`;
-      const mapUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${pt.latitude},${pt.longitude}`)}`;
-      return `<div class="osint-exif-gps-card">
-        <div style="min-width:0;flex:1">
-          <div style="font-size:0.75rem;font-weight:700;color:var(--osint-accent)">📍 ${_esc(pt.label || coords)}</div>
-          <div style="font-size:0.68rem;color:var(--osint-text);margin-top:2px">${_esc(coords)} · <strong>${_esc(pt.subject)}</strong> <span style="color:var(--osint-muted)">(${_esc(pt.source || 'exiftool')})</span></div>
-          ${pt.context ? `<div style="font-size:0.66rem;color:var(--osint-muted);margin-top:2px">${_esc(pt.context)}</div>` : ''}
-        </div>
-        <div style="display:flex;gap:6px;flex-shrink:0">
-          <a href="${mapUrl}" target="_blank" rel="noopener" class="dossier-act-btn">🗺️ Map</a>
-          ${pt.scanId ? `<button type="button" class="dossier-act-btn" data-osint-act="open-scan" data-osint-value="${_attr(pt.scanId)}">🔎 Open</button>` : ''}
-        </div>
-      </div>`;
-    }).join('') + `</div>`;
+  function _renderSightingsDetail(scan) {
+    const points = _filterSightings(_scanSightings(scan));
+    const note = `<p class="osint-unverified-note">Unverified location leads for this ${ _esc(scan.subject_type || 'subject') }. They are not attached to the other party on the bond.</p>`;
+    if (!points.length) {
+      return note + `<div class="osint-empty"><div class="empty-text">This scan has no sightings for the current filter.</div></div><div id="osintDetailSightingsMap" class="osint-sightings-map"></div>`;
+    }
+    return note + `<div id="osintDetailSightingsMap" class="osint-sightings-map"></div><div class="osint-sightings-list">${points.map(_sightingCard).join('')}</div>`;
+  }
+
+  function _mountDetailSightingsMap() {
+    if (_activeTab !== 'sightings' || !_activeScan) return;
+    const points = _filterSightings(_scanSightings(_activeScan));
+    _mountLeaflet('osintDetailSightingsMap', points);
+  }
+
+  function _renderGeoPointsList() {
+    _renderSightingsBoard();
   }
 
   // ── Structured EXIF Report Renderer ───────────────────────────────

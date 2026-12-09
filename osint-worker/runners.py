@@ -27,10 +27,7 @@ from defaults import (
     HIBF_TIMEOUT,
     GHUNT_TIMEOUT,
     H8MAIL_TIMEOUT,
-    HOLEHE_CONCURRENCY,
-    HOLEHE_GAP_S,
     HOLEHE_TIMEOUT,
-    IGNORANT_GAP_S,
     IGNORANT_TIMEOUT,
     MAIGRET_NO_AUTOUPDATE,
     MAIGRET_NO_RECURSION,
@@ -46,7 +43,6 @@ from defaults import (
     assess_maigret_quality,
     dedupe_accounts,
     maigret_site_args,
-    select_holehe_modules,
 )
 
 log = logging.getLogger("osint_worker.runners")
@@ -448,6 +444,13 @@ def get_instagram_session_id() -> str:
     return unquote(raw).strip()
 
 
+def _exif_observed_at(value: Any) -> Optional[str]:
+    """Store photo time as ISO so date filters can compare it."""
+    from identity_sweep import normalize_observed_at
+
+    return normalize_observed_at(value)
+
+
 def parse_phone_for_ignorant(phone: str) -> Optional[Tuple[str, str]]:
     """
     Split a phone string into (country_code, national_number) for ignorant.
@@ -488,6 +491,29 @@ def parse_phone_for_ignorant(phone: str) -> Optional[Tuple[str, str]]:
 # ══════════════════════════════════════════════════════════════════════════════
 # Tool Probe
 # ══════════════════════════════════════════════════════════════════════════════
+
+def _probe_whatsmyname() -> Dict[str, Any]:
+    from identity_sweep import WMN_COMMIT, wmn_data_path
+
+    path = wmn_data_path()
+    if not path:
+        return {
+            "available": False,
+            "path": "not found",
+            "version": WMN_COMMIT,
+            "error": "WhatsMyName dataset not found",
+            "license": "CC-BY-SA-4.0",
+            "note": "Username dataset checker. Unverified leads.",
+        }
+    return {
+        "available": True,
+        "path": path,
+        "version": WMN_COMMIT,
+        "error": None,
+        "license": "CC-BY-SA-4.0",
+        "note": "Pinned WhatsMyName dataset checked by Shamrock code. Unverified leads.",
+    }
+
 
 def probe_tools() -> Dict[str, Any]:
     """Probe all engines for availability (incl. Tookie-OSINT + Ignorant phone checks)."""
@@ -601,21 +627,10 @@ def probe_tools() -> Dict[str, Any]:
     ignorant_error = None
     ignorant_path = None
     if ignorant_cmd == "python-module":
-        try:
-            from ignorant.core import __version__ as _ig_ver  # type: ignore
-
-            ignorant_ok = True
-            ignorant_version = str(_ig_ver)
-            ignorant_path = f"{PYTHON_CMD} -m ignorant (API)"
-        except Exception as e:
-            try:
-                import ignorant as _ig  # noqa: F401
-
-                ignorant_ok = True
-                ignorant_version = getattr(_ig, "__version__", "installed")
-                ignorant_path = f"{PYTHON_CMD} -m ignorant"
-            except Exception as e2:
-                ignorant_error = str(e2)[:200]
+        # GPL-3: do not import Ignorant into this process. The console script must be on PATH.
+        ignorant_ok = False
+        ignorant_path = "python-module"
+        ignorant_error = "ignorant console script missing — GPL-3 tool runs only as a separate process"
     elif ignorant_cmd:
         ignorant_ok = True
         ignorant_path = ignorant_cmd
@@ -630,14 +645,10 @@ def probe_tools() -> Dict[str, Any]:
     holehe_error = None
     holehe_path = None
     if holehe_cmd == "python-module":
-        try:
-            import holehe as _hh  # noqa: F401
-
-            holehe_ok = True
-            holehe_version = getattr(_hh, "__version__", "installed")
-            holehe_path = f"{PYTHON_CMD} -m holehe"
-        except Exception as e:
-            holehe_error = str(e)[:200]
+        # GPL-3: do not import Holehe into this process. The console script must be on PATH.
+        holehe_ok = False
+        holehe_path = "python-module"
+        holehe_error = "holehe console script missing — GPL-3 tool runs only as a separate process"
     elif holehe_cmd:
         holehe_ok = True
         holehe_path = holehe_cmd
@@ -807,14 +818,19 @@ def probe_tools() -> Dict[str, Any]:
             "path": ignorant_path or "not found",
             "version": ignorant_version,
             "error": ignorant_error,
-            "note": "Phone registration check (IG/Snap/Amazon). Does not message target.",
+            "note": "Phone registration check via the ignorant console script (GPL-3, separate process). Does not message the target.",
+            "invocation": "subprocess",
+            "license": "GPL-3.0",
+            "version_pin": "1.2",
         },
         "holehe": {
             "available": holehe_ok,
             "path": holehe_path or "not found",
             "version": holehe_version,
             "error": holehe_error,
-            "note": "Email → registered accounts on 120+ sites (incl. Instagram). Does not notify target.",
+            "note": "Email registration check via the holehe console script (GPL-3, separate process). Does not notify the target.",
+            "invocation": "subprocess",
+            "license": "GPL-3.0",
         },
         "hibf": {
             "available": True,
@@ -858,9 +874,15 @@ def probe_tools() -> Dict[str, Any]:
         },
         "phone_intel": {
             "available": phone_intel_ok,
-            "path": "native:phone_intel (phonenumbers + dorks + Reddit/GitHub/HudsonRock/Tellows/OSM)",
+            "path": "native:phone_intel + phoneinfoga subprocess when installed",
             "version": phone_intel_version,
             "error": phone_intel_error,
+            "phoneinfoga": {
+                "version": "2.11.0",
+                "license": "GPL-3.0",
+                "invocation": "subprocess",
+                "binary": shutil.which("phoneinfoga") or os.getenv("PHONEINFOGA_PATH") or None,
+            },
             "apis_configured": {
                 "veriphone": bool((os.getenv("VERIPHONE_API_KEY") or "").strip()),
                 "numverify": bool((os.getenv("NUMVERIFY_API_KEY") or "").strip()),
@@ -893,6 +915,7 @@ def probe_tools() -> Dict[str, Any]:
                 "Does not email the target. Passwords are not written to logs."
             ),
         },
+        "whatsmyname": _probe_whatsmyname(),
         "ready_for_scans": (
             maigret_ok
             or tookie_ok
@@ -907,6 +930,7 @@ def probe_tools() -> Dict[str, Any]:
             or phone_intel_ok
             or ghunt_ok
             or h8mail_ok
+            or bool(_probe_whatsmyname().get("available"))
         ),
         "worker": True,
         "version": "2.6.0",
@@ -2763,6 +2787,57 @@ async def run_exiftool(
                 pass
 
 
+# Ignorant 1.2 console script checks these three sites and has no per-site flag.
+# Names match the upstream module names. This is not a copy of that program.
+IGNORANT_CLI_SITES = (
+    {"name": "amazon", "domain": "amazon.com"},
+    {"name": "instagram", "domain": "instagram.com"},
+    {"name": "snapchat", "domain": "snapchat.com"},
+)
+_IGNORANT_LINE = re.compile(r"^\[(?P<mark>[+\-x])\]\s+(?P<domain>\S+)", re.I)
+
+
+def _ignorant_cli_site_stubs() -> List[Any]:
+    """Stand-ins so select_ignorant_websites can fail closed without importing Ignorant."""
+    stubs: List[Any] = []
+    for spec in IGNORANT_CLI_SITES:
+        def _fn(name: str = spec["name"]) -> str:
+            return name
+
+        _fn.__name__ = spec["name"]
+        _fn.__module__ = f"ignorant.modules.{spec['name']}"
+        stubs.append(_fn)
+    return stubs
+
+
+def ignorant_stdout_to_rows(text: str) -> List[Dict[str, Any]]:
+    """Parse Ignorant console output. The printed phone number is not kept."""
+    domain_to_name = {spec["domain"]: spec["name"] for spec in IGNORANT_CLI_SITES}
+    rows: List[Dict[str, Any]] = []
+    for raw_line in (text or "").splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", raw_line).strip()
+        if not line or line.startswith("*"):
+            continue
+        lowered = line.lower()
+        if "websites checked" in lowered or "phone number used" in lowered:
+            continue
+        match = _IGNORANT_LINE.match(line)
+        if not match:
+            continue
+        domain = match.group("domain").lower().rstrip(".,")
+        if "phone" in domain:
+            continue
+        name = domain_to_name.get(domain, domain.split(".")[0])
+        mark = match.group("mark")
+        rows.append({
+            "name": name,
+            "domain": domain,
+            "exists": mark == "+",
+            "rateLimit": mark.lower() == "x",
+        })
+    return rows
+
+
 def select_ignorant_websites(
     websites: List[Any],
     platforms: Optional[List[str]],
@@ -2798,10 +2873,12 @@ async def run_ignorant(
     platforms: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Run Ignorant phone-registration checks (Instagram, Snapchat, Amazon).
+    Run Ignorant 1.2 as a separate process (GPL-3). Does not import the library.
 
-    Does **not** send SMS or otherwise notify the target number.
-    Uses the public async module API (httpx) rather than the CLI.
+    The console script always checks Instagram, Snapchat, and Amazon. An explicit
+    platform list that matches none of those stops before the process starts.
+    A matching subset is applied to the parsed output. Snapchat's rate-limit
+    flag stays ignored. Does not text the number. A timeout discards partial output.
     """
     result_meta: Dict[str, Any] = {
         "tool": "ignorant",
@@ -2812,82 +2889,94 @@ async def run_ignorant(
         "accounts": [],
         "entities": [],
     }
-    parsed = parse_phone_for_ignorant(phone)
-    if not parsed:
+    parsed_phone = parse_phone_for_ignorant(phone)
+    if not parsed_phone:
         result_meta["error"] = "invalid or empty phone number"
         return result_meta
-    if not resolve_ignorant():
-        result_meta["error"] = "ignorant not installed"
+
+    websites, filter_error = select_ignorant_websites(_ignorant_cli_site_stubs(), platforms)
+    if filter_error:
+        result_meta["error"] = filter_error
+        return result_meta
+    selected_names = {str(getattr(site, "__name__", "")).lower() for site in websites}
+
+    cmd = resolve_ignorant()
+    if not cmd or cmd == "python-module":
+        result_meta["error"] = "ignorant CLI not installed"
         return result_meta
 
-    country_code, national = parsed
+    country_code, national = parsed_phone
     log.info(
         "Ignorant phone check e164=+%s…%s",
         country_code,
         national[-4:] if len(national) >= 4 else "****",
     )
+    per_site = str(max(5, min(int(IGNORANT_TIMEOUT), 20)))
+    args = [cmd, country_code, national, "--no-color", "--no-clear", "-T", per_site]
 
     try:
-        import httpx
-        from ignorant.core import get_functions, import_submodules, launch_module
-    except ImportError as exc:
-        result_meta["error"] = f"ignorant import failed: {exc}"
-        return result_meta
-
-    try:
-        modules = import_submodules("ignorant.modules")
-        websites, filter_error = select_ignorant_websites(get_functions(modules), platforms)
-        if filter_error:
-            result_meta["error"] = filter_error
-            return result_meta
-
-        out: List[Dict[str, Any]] = []
-        timeout = httpx.Timeout(float(min(IGNORANT_TIMEOUT, 30)))
-
-        async def _run() -> None:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                for mod in websites:
-                    await launch_module(mod, national, country_code, client, out)
-                    if IGNORANT_GAP_S > 0:
-                        await asyncio.sleep(IGNORANT_GAP_S)
-
-        await asyncio.wait_for(_run(), timeout=float(IGNORANT_TIMEOUT))
-
-        accounts, entities = parse_ignorant_results(
-            out, country_code=country_code, national=national
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        # Ignore snapchat rateLimit flag because Snapchat deprecated the legacy xsrf endpoint (false alarm)
-        rate_limited = [
-            r for r in out
-            if isinstance(r, dict) and r.get("rateLimit") and str(r.get("name") or "").lower() != "snapchat"
-        ]
-        result_meta.update({
-            "ok": True,
-            "raw": {
-                "results": out,
-                "country_code": country_code,
-                "national_redacted": f"***{national[-4:]}" if len(national) >= 4 else "****",
-            },
-            "accounts": accounts,
-            "entities": entities,
-        })
-        if rate_limited and not accounts:
-            result_meta["warning"] = (
-                f"ignorant rate-limited on: "
-                f"{', '.join(str(r.get('name')) for r in rate_limited)}"
-            )
-        elif rate_limited:
-            result_meta["warning"] = (
-                f"partial rate-limit on: "
-                f"{', '.join(str(r.get('name')) for r in rate_limited)}"
-            )
+        try:
+            stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=float(IGNORANT_TIMEOUT))
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            result_meta["error"] = f"ignorant timed out after {IGNORANT_TIMEOUT}s"
+            return result_meta
+    except Exception:
+        result_meta["error"] = "ignorant error"
         return result_meta
-    except asyncio.TimeoutError:
-        result_meta["error"] = f"ignorant timed out after {IGNORANT_TIMEOUT}s"
-    except Exception as exc:
-        log.warning("Ignorant check failed: %s", type(exc).__name__)
-        result_meta["error"] = f"ignorant error: {type(exc).__name__}"
+
+    text = stdout.decode("utf-8", "replace")
+    parsed_rows = [
+        row for row in ignorant_stdout_to_rows(text)
+        if str(row.get("name") or "").lower() in selected_names
+    ]
+    if proc.returncode not in (0, None) and not parsed_rows:
+        result_meta["error"] = "ignorant exited non-zero"
+        return result_meta
+
+    accounts, entities = parse_ignorant_results(
+        parsed_rows, country_code=country_code, national=national
+    )
+    # Snapchat's legacy endpoint reports rateLimit as a false alarm.
+    rate_limited = [
+        row for row in parsed_rows
+        if isinstance(row, dict) and row.get("rateLimit") and str(row.get("name") or "").lower() != "snapchat"
+    ]
+    safe_rows = [
+        {"name": row.get("name"), "exists": bool(row.get("exists")), "rateLimit": bool(row.get("rateLimit"))}
+        for row in parsed_rows
+    ]
+    result_meta.update({
+        "ok": True,
+        "raw": {
+            "results": safe_rows,
+            "country_code": country_code,
+            "national_redacted": f"***{national[-4:]}" if len(national) >= 4 else "****",
+            "platforms": sorted(selected_names),
+        },
+        "accounts": accounts,
+        "entities": entities,
+    })
+    if rate_limited and not accounts:
+        result_meta["warning"] = (
+            f"ignorant rate-limited on: "
+            f"{', '.join(str(row.get('name')) for row in rate_limited)}"
+        )
+    elif rate_limited:
+        result_meta["warning"] = (
+            f"partial rate-limit on: "
+            f"{', '.join(str(row.get('name')) for row in rate_limited)}"
+        )
     return result_meta
+
 
 
 def _valid_email(email: str) -> bool:
@@ -2898,14 +2987,53 @@ def _valid_email(email: str) -> bool:
     return bool(local) and "." in domain and len(e) >= 6
 
 
+def _read_holehe_csv(directory: str) -> List[Dict[str, Any]]:
+    """Read Holehe's own CSV if the CLI wrote one. Recovery columns are dropped."""
+    from identity_sweep import holehe_stdout_to_rows
+
+    rows: List[Dict[str, Any]] = []
+    folder = Path(directory)
+    for path in sorted(folder.glob("*.csv")):
+        try:
+            with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+                reader = csv.DictReader(fh)
+                for item in reader:
+                    if not isinstance(item, dict):
+                        continue
+                    domain = str(item.get("domain") or item.get("name") or "").strip()
+                    if not domain:
+                        continue
+                    exists = str(item.get("exists") or "").strip().lower() in {"true", "1", "yes"}
+                    rate = str(item.get("rateLimit") or item.get("ratelimit") or "").strip().lower() in {"true", "1", "yes"}
+                    error = str(item.get("error") or "").strip().lower() in {"true", "1", "yes"}
+                    rows.append({
+                        "name": str(item.get("name") or domain.split(".")[0]),
+                        "domain": domain,
+                        "exists": exists and not rate and not error,
+                        "rateLimit": rate,
+                        "error": error,
+                        "emailrecovery": None,
+                        "phoneNumber": None,
+                        "has_extra": bool(item.get("emailrecovery") or item.get("phoneNumber") or item.get("others")),
+                    })
+        except Exception:
+            continue
+    if rows:
+        return rows
+    return holehe_stdout_to_rows("")
+
+
 async def run_holehe(email: str, *, deep: bool = False) -> Dict[str, Any]:
     """
-    Run Holehe email-registration checks.
+    Run Holehe as a separate process (GPL-3). Does not import the library.
 
-    First pass uses a small underwriting allowlist with bounded concurrency.
-    Deep scan still walks the full module set, never unbounded gather.
-    Does **not** send mail or otherwise notify the target address.
+    Quick mode skips password-recovery modules and uses a shorter per-site wait.
+    The CLI has no 35-site filter; every line it prints is kept with a status.
+    Does not send mail or otherwise notify the target address.
+    A timeout discards partial output (fail closed).
     """
+    from identity_sweep import holehe_rows_to_site_results, holehe_stdout_to_rows
+
     result_meta: Dict[str, Any] = {
         "tool": "holehe",
         "ok": False,
@@ -2914,91 +3042,84 @@ async def run_holehe(email: str, *, deep: bool = False) -> Dict[str, Any]:
         "raw": {},
         "accounts": [],
         "entities": [],
+        "site_results": [],
     }
     addr = (email or "").strip()
     if not _valid_email(addr):
         result_meta["error"] = "invalid or empty email"
         return result_meta
-    if not resolve_holehe():
-        result_meta["error"] = "holehe not installed"
+    cmd = resolve_holehe()
+    if not cmd or cmd == "python-module":
+        result_meta["error"] = "holehe CLI not installed"
         return result_meta
 
     local, _, domain = addr.partition("@")
     log.info("Holehe email check local=%s domain=%s", _redact(local), domain)
+    per_site = "12" if deep else "8"
+    args = [cmd, addr, "--no-color", "--no-clear", "-C", "-T", per_site]
+    if not deep:
+        args.append("--no-password-recovery")
 
     try:
-        import httpx
-        from holehe.core import get_functions, import_submodules, launch_module
-    except ImportError as exc:
-        result_meta["error"] = f"holehe import failed: {exc}"
+        with tempfile.TemporaryDirectory(prefix="sl_holehe_") as tmpdir:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=tmpdir,
+            )
+            try:
+                stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=float(HOLEHE_TIMEOUT))
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                result_meta["error"] = f"holehe timed out after {HOLEHE_TIMEOUT}s"
+                return result_meta
+            text = stdout.decode("utf-8", "replace")
+            csv_rows = _read_holehe_csv(tmpdir)
+            parsed = csv_rows if csv_rows else holehe_stdout_to_rows(text)
+    except Exception:
+        result_meta["error"] = "holehe error"
         return result_meta
 
-    try:
-        modules = import_submodules("holehe.modules")
-        websites = select_holehe_modules(get_functions(modules), deep=deep)
-        if not websites:
-            result_meta["error"] = "holehe: no modules discovered"
-            return result_meta
+    if proc.returncode not in (0, None) and not parsed:
+        result_meta["error"] = "holehe exited non-zero"
+        return result_meta
 
-        out: List[Dict[str, Any]] = []
-        timeout = httpx.Timeout(float(min(HOLEHE_TIMEOUT, 25)))
-        sem = asyncio.Semaphore(HOLEHE_CONCURRENCY)
-
-        async def _one(client: Any, mod: Any) -> None:
-            async with sem:
-                await launch_module(mod, addr, client, out)
-                if HOLEHE_GAP_S > 0:
-                    await asyncio.sleep(HOLEHE_GAP_S)
-
-        async def _run() -> None:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                await asyncio.gather(*[_one(client, mod) for mod in websites])
-
-        await asyncio.wait_for(_run(), timeout=float(HOLEHE_TIMEOUT))
-
-        accounts, entities = parse_holehe_results(out, email=addr)
-        rate_limited = [
-            r for r in out
-            if isinstance(r, dict) and r.get("rateLimit")
-        ]
-        # Do not persist full email or recovery hints in raw
-        safe_hits = []
-        for r in out:
-            if not isinstance(r, dict):
-                continue
-            if not r.get("exists") and not r.get("rateLimit"):
-                continue
-            safe_hits.append({
-                "name": r.get("name"),
-                "exists": bool(r.get("exists")),
-                "rateLimit": bool(r.get("rateLimit")),
-                "has_emailrecovery": bool(r.get("emailrecovery")),
-                "has_phoneNumber": bool(r.get("phoneNumber")),
-            })
-        result_meta.update({
-            "ok": True,
-            "raw": {
-                "hits": safe_hits,
-                "checked": len(out),
-                "domain": domain,
-            },
-            "accounts": accounts,
-            "entities": entities,
+    accounts, entities = parse_holehe_results(parsed, email=addr)
+    site_results = holehe_rows_to_site_results(parsed, email=addr)
+    rate_limited = [r for r in parsed if isinstance(r, dict) and r.get("rateLimit")]
+    safe_hits = []
+    for r in parsed:
+        if not isinstance(r, dict):
+            continue
+        if not r.get("exists") and not r.get("rateLimit") and not r.get("error"):
+            continue
+        safe_hits.append({
+            "name": r.get("name"),
+            "exists": bool(r.get("exists")),
+            "rateLimit": bool(r.get("rateLimit")),
+            "error": bool(r.get("error")),
+            "has_emailrecovery": bool(r.get("has_extra")),
         })
-        if rate_limited and not accounts:
-            result_meta["warning"] = (
-                f"holehe rate-limited on: "
-                f"{', '.join(str(r.get('name')) for r in rate_limited[:10])}"
-            )
-        elif rate_limited:
-            result_meta["warning"] = (
-                f"partial rate-limit on {len(rate_limited)} sites"
-            )
-        return result_meta
-    except asyncio.TimeoutError:
-        result_meta["error"] = f"holehe timed out after {HOLEHE_TIMEOUT}s"
-    except Exception as exc:
-        result_meta["error"] = f"holehe error: {exc}"
+    result_meta.update({
+        "ok": True,
+        "raw": {
+            "hits": safe_hits[:80],
+            "checked": len(parsed),
+            "domain": domain,
+            "mode": "all-modules" if deep else "no-password-recovery",
+        },
+        "accounts": accounts,
+        "entities": entities,
+        "site_results": site_results,
+    })
+    if rate_limited and not accounts:
+        result_meta["warning"] = f"holehe rate-limited on {len(rate_limited)} sites"
+    elif rate_limited:
+        result_meta["warning"] = f"partial rate-limit on {len(rate_limited)} sites"
     return result_meta
 
 
@@ -3577,6 +3698,7 @@ async def execute_scan_v2(
     all_accounts: List[Dict] = []
     all_entities: List[Dict] = []
     geo_points: List[Dict] = []
+    engine_site_rows: List[Dict] = []
     raw_outputs: Dict[str, Any] = {}
 
     mg_users = list(usernames)[:MAX_MAIGRET_USERNAMES]
@@ -3609,6 +3731,8 @@ async def execute_scan_v2(
             "status": "failed",
             "accounts": [],
             "entities": [],
+            "site_results": [],
+            "sightings": [],
             "total_accounts": 0,
             "total_entities": 0,
             "platforms_found": [],
@@ -3633,7 +3757,16 @@ async def execute_scan_v2(
             progress[engine]["status"] = "running"
             progress[engine]["started_at"] = datetime.now(timezone.utc).isoformat()
 
-            if engine == "maigret" and mg_users:
+            if engine == "whatsmyname" and mg_users:
+                from identity_sweep import run_whatsmyname_sweep
+
+                tasks.append(run_whatsmyname_sweep(
+                    mg_users[0],
+                    deep=deep_scan,
+                    allow_nsfw=bool(opts.get("blackbird_nsfw")),
+                ))
+                task_map.append(engine)
+            elif engine == "maigret" and mg_users:
                 tasks.append(run_maigret(
                     mg_users[0],
                     deep=deep_scan,
@@ -3851,6 +3984,8 @@ async def execute_scan_v2(
 
         all_accounts.extend(accounts)
         all_entities.extend(entities)
+        if result.get("site_results"):
+            engine_site_rows.extend(result["site_results"])
         if result.get("geo_points"):
             geo_points.extend(result["geo_points"])
         raw_outputs[engine] = result.get("raw") or {}
@@ -3890,10 +4025,14 @@ async def execute_scan_v2(
                     "latitude": lat,
                     "longitude": lon,
                     "source": "exiftool",
+                    "kind": "photo_gps",
+                    "confidence": "high",
+                    "confidence_score": 90,
                     "label": addr or f"{lat:.5f}, {lon:.5f}",
+                    "observed_at": _exif_observed_at(meta.get("create_date")),
                     "context": " · ".join(
-                        str(v) for v in (meta.get("create_date"), meta.get("make"), meta.get("model")) if v
-                    ) or None,
+                        str(v) for v in (meta.get("make"), meta.get("model")) if v
+                    ) or "Photo GPS",
                 })
                 all_entities.append({
                     "type": "location",
@@ -3979,8 +4118,16 @@ async def execute_scan_v2(
                 "tag_count": len(safe_exif),
             })
 
-    # Deduplicate accounts
+    # Deduplicate accounts, then score every site row (found and not-found).
     all_accounts = dedupe_accounts(all_accounts)
+    from identity_sweep import accounts_to_site_rows, collect_sightings, merge_site_rows
+
+    site_results = merge_site_rows(engine_site_rows + accounts_to_site_rows(all_accounts))
+    sightings = collect_sightings(
+        geo_points=geo_points,
+        accounts=all_accounts,
+        entities=all_entities,
+    )
 
     # Determine overall status
     succeeded = [e for e in active_engines if progress.get(e, {}).get("status") == "completed"]
@@ -4010,6 +4157,8 @@ async def execute_scan_v2(
         "status": status,
         "accounts": all_accounts,
         "entities": all_entities,
+        "site_results": site_results,
+        "sightings": sightings,
         "geo_points": geo_points,
         "total_accounts": len(all_accounts),
         "total_entities": len(all_entities),

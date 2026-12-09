@@ -22,6 +22,7 @@ class SubjectType(str, Enum):
 
 class EngineType(str, Enum):
     maigret = "maigret"
+    whatsmyname = "whatsmyname"
     tookie = "tookie"
     sherlock = "sherlock"
     blackbird = "blackbird"
@@ -108,7 +109,7 @@ class OSINTCliOptions(BaseModel):
         False, description="Include NSFW sites in Blackbird scan (omits --no-nsfw)"
     )
     holehe_all_modules: Optional[bool] = Field(
-        None, description="Run Holehe across all 120+ modules instead of quick 35-site set"
+        None, description="Run Holehe with password-recovery modules. Quick mode skips those modules."
     )
     spiderfoot_profile: Optional[str] = Field(
         None, description="SpiderFoot scan depth: 'passive' or 'deep'"
@@ -125,6 +126,8 @@ class PhoneReconItem(BaseModel):
     phone: str = Field(..., min_length=5, max_length=40)
     label: Optional[str] = Field(None, max_length=120)
     subject_id: Optional[str] = Field(None, max_length=120)
+    subject_type: Optional[str] = Field(None, pattern="^(defendant|indemnitor)$")
+    role: Optional[str] = Field(None, pattern="^(defendant|indemnitor)$")
     county: Optional[str] = Field(None, max_length=80)
     status: Optional[str] = Field(None, max_length=40)
 
