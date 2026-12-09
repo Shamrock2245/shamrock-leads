@@ -46,10 +46,11 @@ RUN git clone --depth 1 https://github.com/smicallef/spiderfoot /opt/spiderfoot 
     && chmod +x /opt/spiderfoot/sf.py \
     || echo "WARNING: spiderfoot install failed"
 
-# ── Ignorant (phone → IG / Snap / Amazon) — required, fail build if missing ──
-# Does not alert the target number.
-RUN pip install --no-cache-dir "ignorant>=1.2" \
-    && python -c "import ignorant; from ignorant.core import import_submodules, get_functions, launch_module"
+# ── Ignorant 1.2 (GPL-3) — console script only, not imported by application code ──
+# Does not alert the target number. Instagram, Snapchat, and Amazon.
+RUN pip install --no-cache-dir "ignorant==1.2" \
+    && python -c "import importlib.metadata as m; assert m.version('ignorant')=='1.2'" \
+    && command -v ignorant
 
 # ── Holehe 1.61 (GPL-3) — console script only, not imported by application code ──
 # Does not alert the target address.
@@ -117,9 +118,9 @@ COPY osint-worker/ /app/
 
 # Final import smoke (catches COPY overwriting nothing; packages must resolve)
 RUN python -c "\
-import ignorant, toutatis, ghunt, h8mail, shutil; \
+import toutatis, ghunt, h8mail, shutil; \
 from runners import resolve_ignorant, resolve_toutatis, resolve_holehe, resolve_ghunt, resolve_h8mail, probe_tools; \
-assert resolve_ignorant(), 'ignorant not resolvable'; \
+assert resolve_ignorant() not in (None, 'python-module'), resolve_ignorant(); \
 assert resolve_toutatis(), 'toutatis not resolvable'; \
 assert resolve_holehe(), 'holehe not resolvable'; \
 assert resolve_ghunt(), 'ghunt not resolvable'; \

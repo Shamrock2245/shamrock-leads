@@ -1232,7 +1232,7 @@
       case 'sherlock': return `sherlock --csv --no-color --timeout ${shTimeout}${shNsfw} ${handle}`;
       case 'blackbird': return `python blackbird.py --json --no-update${bbNsfw} ${email !== '<email>' ? '--email ' + email : '--username ' + handle}`;
       case 'spiderfoot': return `sf.py -s ${sfTarget} -o json -q${sfDeep ? '' : ' -m sfp_accounts,sfp_social_media,sfp_names,sfp_phone,…'}`;
-      case 'ignorant': return `# module  ignorant.core → phone ${phone} (${Array.from(_ignorantPlatforms).join(' / ')})`;
+      case 'ignorant': return `ignorant <country_code> <national> --no-color --no-clear -T 20  # ${Array.from(_ignorantPlatforms).join(' / ')}; no SMS`;
       case 'phone_intel': return `phoneinfoga scan -n ${phone}  # merged into phone intel; no call or text`;
       case 'whatsmyname': return `# dataset WhatsMyName ${handle} (pinned CC BY-SA 4.0, concurrency 6)`;
       case 'holehe': return `holehe ${email} --no-color --no-clear -C -T ${hhAll ? '12' : '8'}${hhAll ? '' : ' --no-password-recovery'}`;

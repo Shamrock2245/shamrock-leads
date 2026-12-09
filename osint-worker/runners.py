@@ -28,7 +28,6 @@ from defaults import (
     GHUNT_TIMEOUT,
     H8MAIL_TIMEOUT,
     HOLEHE_TIMEOUT,
-    IGNORANT_GAP_S,
     IGNORANT_TIMEOUT,
     MAIGRET_NO_AUTOUPDATE,
     MAIGRET_NO_RECURSION,
@@ -621,21 +620,10 @@ def probe_tools() -> Dict[str, Any]:
     ignorant_error = None
     ignorant_path = None
     if ignorant_cmd == "python-module":
-        try:
-            from ignorant.core import __version__ as _ig_ver  # type: ignore
-
-            ignorant_ok = True
-            ignorant_version = str(_ig_ver)
-            ignorant_path = f"{PYTHON_CMD} -m ignorant (API)"
-        except Exception as e:
-            try:
-                import ignorant as _ig  # noqa: F401
-
-                ignorant_ok = True
-                ignorant_version = getattr(_ig, "__version__", "installed")
-                ignorant_path = f"{PYTHON_CMD} -m ignorant"
-            except Exception as e2:
-                ignorant_error = str(e2)[:200]
+        # GPL-3: do not import Ignorant into this process. The console script must be on PATH.
+        ignorant_ok = False
+        ignorant_path = "python-module"
+        ignorant_error = "ignorant console script missing — GPL-3 tool runs only as a separate process"
     elif ignorant_cmd:
         ignorant_ok = True
         ignorant_path = ignorant_cmd
@@ -823,7 +811,10 @@ def probe_tools() -> Dict[str, Any]:
             "path": ignorant_path or "not found",
             "version": ignorant_version,
             "error": ignorant_error,
-            "note": "Phone registration check (IG/Snap/Amazon). Does not message target.",
+            "note": "Phone registration check via the ignorant console script (GPL-3, separate process). Does not message the target.",
+            "invocation": "subprocess",
+            "license": "GPL-3.0",
+            "version_pin": "1.2",
         },
         "holehe": {
             "available": holehe_ok,
@@ -2789,6 +2780,57 @@ async def run_exiftool(
                 pass
 
 
+# Ignorant 1.2 console script checks these three sites and has no per-site flag.
+# Names match the upstream module names. This is not a copy of that program.
+IGNORANT_CLI_SITES = (
+    {"name": "amazon", "domain": "amazon.com"},
+    {"name": "instagram", "domain": "instagram.com"},
+    {"name": "snapchat", "domain": "snapchat.com"},
+)
+_IGNORANT_LINE = re.compile(r"^\[(?P<mark>[+\-x])\]\s+(?P<domain>\S+)", re.I)
+
+
+def _ignorant_cli_site_stubs() -> List[Any]:
+    """Stand-ins so select_ignorant_websites can fail closed without importing Ignorant."""
+    stubs: List[Any] = []
+    for spec in IGNORANT_CLI_SITES:
+        def _fn(name: str = spec["name"]) -> str:
+            return name
+
+        _fn.__name__ = spec["name"]
+        _fn.__module__ = f"ignorant.modules.{spec['name']}"
+        stubs.append(_fn)
+    return stubs
+
+
+def ignorant_stdout_to_rows(text: str) -> List[Dict[str, Any]]:
+    """Parse Ignorant console output. The printed phone number is not kept."""
+    domain_to_name = {spec["domain"]: spec["name"] for spec in IGNORANT_CLI_SITES}
+    rows: List[Dict[str, Any]] = []
+    for raw_line in (text or "").splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", raw_line).strip()
+        if not line or line.startswith("*"):
+            continue
+        lowered = line.lower()
+        if "websites checked" in lowered or "phone number used" in lowered:
+            continue
+        match = _IGNORANT_LINE.match(line)
+        if not match:
+            continue
+        domain = match.group("domain").lower().rstrip(".,")
+        if "phone" in domain:
+            continue
+        name = domain_to_name.get(domain, domain.split(".")[0])
+        mark = match.group("mark")
+        rows.append({
+            "name": name,
+            "domain": domain,
+            "exists": mark == "+",
+            "rateLimit": mark.lower() == "x",
+        })
+    return rows
+
+
 def select_ignorant_websites(
     websites: List[Any],
     platforms: Optional[List[str]],
@@ -2824,10 +2866,12 @@ async def run_ignorant(
     platforms: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Run Ignorant phone-registration checks (Instagram, Snapchat, Amazon).
+    Run Ignorant 1.2 as a separate process (GPL-3). Does not import the library.
 
-    Does **not** send SMS or otherwise notify the target number.
-    Uses the public async module API (httpx) rather than the CLI.
+    The console script always checks Instagram, Snapchat, and Amazon. An explicit
+    platform list that matches none of those stops before the process starts.
+    A matching subset is applied to the parsed output. Snapchat's rate-limit
+    flag stays ignored. Does not text the number. A timeout discards partial output.
     """
     result_meta: Dict[str, Any] = {
         "tool": "ignorant",
@@ -2838,81 +2882,92 @@ async def run_ignorant(
         "accounts": [],
         "entities": [],
     }
-    parsed = parse_phone_for_ignorant(phone)
-    if not parsed:
+    parsed_phone = parse_phone_for_ignorant(phone)
+    if not parsed_phone:
         result_meta["error"] = "invalid or empty phone number"
         return result_meta
-    if not resolve_ignorant():
-        result_meta["error"] = "ignorant not installed"
+
+    websites, filter_error = select_ignorant_websites(_ignorant_cli_site_stubs(), platforms)
+    if filter_error:
+        result_meta["error"] = filter_error
+        return result_meta
+    selected_names = {str(getattr(site, "__name__", "")).lower() for site in websites}
+
+    cmd = resolve_ignorant()
+    if not cmd or cmd == "python-module":
+        result_meta["error"] = "ignorant CLI not installed"
         return result_meta
 
-    country_code, national = parsed
+    country_code, national = parsed_phone
     log.info(
         "Ignorant phone check e164=+%s…%s",
         country_code,
         national[-4:] if len(national) >= 4 else "****",
     )
+    per_site = str(max(5, min(int(IGNORANT_TIMEOUT), 20)))
+    args = [cmd, country_code, national, "--no-color", "--no-clear", "-T", per_site]
 
     try:
-        import httpx
-        from ignorant.core import get_functions, import_submodules, launch_module
-    except ImportError as exc:
-        result_meta["error"] = f"ignorant import failed: {exc}"
-        return result_meta
-
-    try:
-        modules = import_submodules("ignorant.modules")
-        websites, filter_error = select_ignorant_websites(get_functions(modules), platforms)
-        if filter_error:
-            result_meta["error"] = filter_error
-            return result_meta
-
-        out: List[Dict[str, Any]] = []
-        timeout = httpx.Timeout(float(min(IGNORANT_TIMEOUT, 30)))
-
-        async def _run() -> None:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                for mod in websites:
-                    await launch_module(mod, national, country_code, client, out)
-                    if IGNORANT_GAP_S > 0:
-                        await asyncio.sleep(IGNORANT_GAP_S)
-
-        await asyncio.wait_for(_run(), timeout=float(IGNORANT_TIMEOUT))
-
-        accounts, entities = parse_ignorant_results(
-            out, country_code=country_code, national=national
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        # Ignore snapchat rateLimit flag because Snapchat deprecated the legacy xsrf endpoint (false alarm)
-        rate_limited = [
-            r for r in out
-            if isinstance(r, dict) and r.get("rateLimit") and str(r.get("name") or "").lower() != "snapchat"
-        ]
-        result_meta.update({
-            "ok": True,
-            "raw": {
-                "results": out,
-                "country_code": country_code,
-                "national_redacted": f"***{national[-4:]}" if len(national) >= 4 else "****",
-            },
-            "accounts": accounts,
-            "entities": entities,
-        })
-        if rate_limited and not accounts:
-            result_meta["warning"] = (
-                f"ignorant rate-limited on: "
-                f"{', '.join(str(r.get('name')) for r in rate_limited)}"
-            )
-        elif rate_limited:
-            result_meta["warning"] = (
-                f"partial rate-limit on: "
-                f"{', '.join(str(r.get('name')) for r in rate_limited)}"
-            )
+        try:
+            stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=float(IGNORANT_TIMEOUT))
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            result_meta["error"] = f"ignorant timed out after {IGNORANT_TIMEOUT}s"
+            return result_meta
+    except Exception:
+        result_meta["error"] = "ignorant error"
         return result_meta
-    except asyncio.TimeoutError:
-        result_meta["error"] = f"ignorant timed out after {IGNORANT_TIMEOUT}s"
-    except Exception as exc:
-        log.warning("Ignorant check failed: %s", type(exc).__name__)
-        result_meta["error"] = f"ignorant error: {type(exc).__name__}"
+
+    text = stdout.decode("utf-8", "replace")
+    parsed_rows = [
+        row for row in ignorant_stdout_to_rows(text)
+        if str(row.get("name") or "").lower() in selected_names
+    ]
+    if proc.returncode not in (0, None) and not parsed_rows:
+        result_meta["error"] = "ignorant exited non-zero"
+        return result_meta
+
+    accounts, entities = parse_ignorant_results(
+        parsed_rows, country_code=country_code, national=national
+    )
+    # Snapchat's legacy endpoint reports rateLimit as a false alarm.
+    rate_limited = [
+        row for row in parsed_rows
+        if isinstance(row, dict) and row.get("rateLimit") and str(row.get("name") or "").lower() != "snapchat"
+    ]
+    safe_rows = [
+        {"name": row.get("name"), "exists": bool(row.get("exists")), "rateLimit": bool(row.get("rateLimit"))}
+        for row in parsed_rows
+    ]
+    result_meta.update({
+        "ok": True,
+        "raw": {
+            "results": safe_rows,
+            "country_code": country_code,
+            "national_redacted": f"***{national[-4:]}" if len(national) >= 4 else "****",
+            "platforms": sorted(selected_names),
+        },
+        "accounts": accounts,
+        "entities": entities,
+    })
+    if rate_limited and not accounts:
+        result_meta["warning"] = (
+            f"ignorant rate-limited on: "
+            f"{', '.join(str(row.get('name')) for row in rate_limited)}"
+        )
+    elif rate_limited:
+        result_meta["warning"] = (
+            f"partial rate-limit on: "
+            f"{', '.join(str(row.get('name')) for row in rate_limited)}"
+        )
     return result_meta
 
 

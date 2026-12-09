@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-09 (Ignorant subprocess)
+
+### Changed
+- **Ignorant 1.2 (`osint-worker/runners.py`, `osint-worker/Dockerfile`, `osint-worker/requirements.txt`):** Phone registration checks run as the `ignorant` console script. The worker does not import the library. An explicit platform list that matches none of Instagram, Snapchat, or Amazon stops before the process starts. Snapchat's rate-limit flag stays ignored. The printed number is not stored.
+
+### Notes
+- **WhatsMyName (`docs/osint/SWEEP_LICENSES.md`):** Upstream was archived on 9 Nov 2026. The pin stays at commit `abcb19d6809f0e963e353819c571133b45b6a106`.
+
+### Tests
+- `tests/test_osint_ignorant_subprocess.py` (registered in CI). Fixture stdout only. No live network.
+
 ## [Unreleased] — 2026-12-08 (OSINT username sweep, PhoneInfoga process, sightings map)
 
 ### Added
