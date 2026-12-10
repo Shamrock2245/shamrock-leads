@@ -3591,7 +3591,11 @@ async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_n
     return {}
 
 
-async def create_shannon_docuseal_packet(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+async def create_shannon_docuseal_packet(
+    body: dict[str, Any],
+    *,
+    skip_bond_binding: bool = True,
+) -> tuple[dict[str, Any], int]:
     """Core DocuSeal packet generator for voice intakes (shared by /email and /email-paperwork)."""
     from dashboard.services.docuseal_service import (
         DocuSealPacketValidationError,
@@ -3850,7 +3854,7 @@ async def create_shannon_docuseal_packet(body: dict[str, Any]) -> tuple[dict[str
             defendant=bond_data["defendant"],
             send_email=False,
             include_defendant=True,
-            skip_bond_binding=True,
+            skip_bond_binding=skip_bond_binding,
         )
     except IndemnitorIdentityError as exc:
         return (
@@ -3959,9 +3963,10 @@ async def shannon_email_indemnitor_paperwork(request: Request):
     except Exception:
         return JSONResponse({"success": False, "error": "invalid_json"}, status_code=400)
 
-    payload, status_code = await create_shannon_docuseal_packet(body)
+    payload, status_code = await create_shannon_docuseal_packet(body, skip_bond_binding=True)
     if status_code != 200:
         return JSONResponse(payload, status_code=status_code)
+    payload.setdefault("pending_staff_match", True)
     return payload
 
 
