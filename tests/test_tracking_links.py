@@ -44,6 +44,15 @@ def test_normalize_trape_lure_url_remaps_dead_legacy_wix_paths():
     # Blank or invalid scheme falls back to live page
     assert normalize_trape_lure_url("").startswith("https://www.shamrockbailbonds.biz/")
     assert normalize_trape_lure_url("javascript:alert(1)").startswith("https://www.shamrockbailbonds.biz/")
+    assert normalize_trape_lure_url("https://evil.example/phish") == (
+        "https://www.shamrockbailbonds.biz/portal-defendant"
+    )
+    assert normalize_trape_lure_url("https://www.shamrockbailbonds.biz.evil.com/contact") == (
+        "https://www.shamrockbailbonds.biz/portal-defendant"
+    )
+    assert normalize_trape_lure_url("https://user:pass@www.shamrockbailbonds.biz/contact") == (
+        "https://www.shamrockbailbonds.biz/portal-defendant"
+    )
 
 
 def test_dashboard_html_and_js_use_live_200_lure_templates():
@@ -104,7 +113,14 @@ def test_geo_public_routes_mounted_at_root_and_return_html_without_crash():
     app.include_router(geo_bp)
     app.include_router(geo_public_bp)
 
-    paths = {r.path for r in app.routes if hasattr(r, "path")}
+    # Included routers can stay lazy, so app.routes does not list their paths.
+    # Read the route table from the routers themselves.
+    paths = set()
+    for router in (geo_bp, geo_public_bp):
+        for route in router.routes:
+            path = getattr(route, "path", None)
+            if path:
+                paths.add(path)
     assert "/g/{token}" in paths
     assert "/g/{token}/ping" in paths
     assert "/api/geo/link" in paths
@@ -118,3 +134,19 @@ def test_geo_public_routes_mounted_at_root_and_return_html_without_crash():
     assert "text/html" in r.headers.get("content-type", "")
     assert "test-token-123" in r.text
     assert "/g/'+token+'/ping" in r.text
+
+
+def test_geo_capture_rejects_script_tokens_and_offsite_redirects(monkeypatch):
+    import asyncio
+
+    from dashboard.routers.geo import _safe_geo_redirect, geo_capture_page
+
+    monkeypatch.setenv("GEO_REDIRECT_URL", "https://evil.example/phish")
+    assert _safe_geo_redirect() == "https://www.shamrockbailbonds.biz"
+    page = asyncio.run(geo_capture_page("test-token-123"))
+    assert page.status_code == 200
+    assert "evil.example" not in page.body.decode()
+    assert "https://www.shamrockbailbonds.biz" in page.body.decode()
+    rejected = asyncio.run(geo_capture_page("</script><script>alert(1)"))
+    assert rejected.status_code == 404
+    assert "alert" not in rejected.body.decode()

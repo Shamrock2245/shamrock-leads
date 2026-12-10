@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from dashboard.main import app
 from dashboard.services import intake_fanout as fo
@@ -30,6 +31,73 @@ def test_default_staff_alert_phones_include_9365_7008_0178(fake_db, monkeypatch)
     monkeypatch.delenv("STAFF_LEAD_ALERT_PHONES", raising=False)
     phones = _run(sla.get_staff_lead_alert_phones())
     assert phones == ["+12397849365", "+12393197008", "+12399550178"]
+
+
+def test_set_staff_phones_rejects_empty_shannon_and_keeps_valid(fake_db):
+    empty = _run(sla.set_staff_lead_alert_phones([]))
+    assert empty["success"] is False
+    blocked = _run(sla.set_staff_lead_alert_phones(["727-295-2245"]))
+    assert blocked["success"] is False
+    assert blocked["error"] == "no_valid_staff_phones"
+    saved = _run(sla.set_staff_lead_alert_phones(["(239) 784-9365", "7272952245"]))
+    assert saved["success"] is True
+    assert saved["phones"] == ["+12397849365"]
+
+
+def test_lead_alert_test_is_admin_gated_and_ignores_body_destination():
+    from dashboard.routers.notifications import reset_lead_test_cooldown, test_staff_alert
+
+    reset_lead_test_cooldown()
+    calls = []
+
+    async def _fake_send(message, **kwargs):
+        calls.append((message, kwargs))
+        return {"success": True, "sent": 1, "total": 1, "channels": {"9365": "bluebubbles"}}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/notifications/staff-alert-test",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+    }
+
+    async def _receive():
+        return {
+            "type": "http.request",
+            "body": b'{"phones":["+15555550199"],"to":"+15555550199"}',
+            "more_body": False,
+        }
+
+    request = Request(scope, _receive)
+    denied = _run(test_staff_alert(request))
+    assert denied.status_code == 403
+    assert calls == []
+
+    audit = MagicMock()
+    audit.insert_one = AsyncMock()
+    with patch("dashboard.auth.pin_middleware.session_is_god_admin", return_value=True), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request",
+        return_value={"auth": True, "role": "god_admin", "email": "owner@shamrockbailbonds.biz"},
+    ), patch(
+        "dashboard.services.staff_lead_alerts.get_staff_lead_alert_phones",
+        new=AsyncMock(return_value=["+12397849365"]),
+    ), patch(
+        "dashboard.services.staff_lead_alerts.send_staff_lead_alert",
+        side_effect=_fake_send,
+    ), patch(
+        "dashboard.routers.notifications.get_collection",
+        return_value=audit,
+    ):
+        ok = _run(test_staff_alert(request))
+        again = _run(test_staff_alert(request))
+
+    assert getattr(ok, "status_code", 200) == 200
+    assert calls and calls[0][1] == {}
+    assert "5550199" not in calls[0][0]
+    assert again.status_code == 429
+    assert len(calls) == 1
+    audit.insert_one.assert_awaited()
 
 
 def test_normalize_blocks_shannon_727_line():

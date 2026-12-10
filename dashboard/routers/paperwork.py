@@ -3539,7 +3539,37 @@ def _resolve_voice_surety(raw_surety: Any, state: str) -> str:
     return "osi"
 
 
-async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_number: str) -> dict[str, Any]:
+def _arrest_name_fits(full_name: str, defendant_name: str) -> bool:
+    """True when every significant caller token appears in the published name."""
+    tokens = [t.lower() for t in re.sub(r"[^a-zA-Z]", " ", defendant_name or "").split() if len(t) >= 3]
+    if len(tokens) < 2:
+        return False
+    hay = re.sub(r"[^a-z]", "", str(full_name or "").lower())
+    return bool(hay) and all(tok in hay for tok in tokens)
+
+
+def _positive_bond_amount(value: Any) -> Any:
+    """Keep a caller- or source-published amount. Never invent 0."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in ("tbn", "tbd", "none", "null"):
+        return ""
+    try:
+        num = float(text.replace("$", "").replace(",", ""))
+    except ValueError:
+        return ""
+    if num <= 0:
+        return ""
+    return value
+
+
+async def _lookup_unambiguous_arrest(
+    defendant_name: str,
+    county: str,
+    booking_number: str,
+    state: str = "",
+) -> dict[str, Any]:
     """Best-effort live MongoDB arrests enrichment — fail closed if ambiguous."""
     try:
         arrests = get_collection("arrests")
@@ -3564,14 +3594,29 @@ async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_n
         "hair": 1,
         "race": 1,
     }
+    state_code = str(state or "").strip().upper()
+
+    async def _rows(query: dict[str, Any]) -> list[dict[str, Any]]:
+        if state_code:
+            query = {**query, "state": state_code}
+        found = await arrests.find(query, proj).limit(2).to_list(length=2)
+        return [row for row in found if isinstance(row, dict)]
+
     try:
-        if booking_number and booking_number.upper() not in ("TBN", "TBD"):
-            row = await arrests.find_one(
-                {"booking_number": {"$regex": f"^{re.escape(booking_number)}$", "$options": "i"}},
-                proj,
+        booking = str(booking_number or "").strip()
+        if booking and booking.upper() not in ("TBN", "TBD"):
+            matched = await _rows(
+                {"booking_number": {"$regex": f"^{re.escape(booking)}$", "$options": "i"}}
             )
-            if isinstance(row, dict):
-                return row
+            if len(matched) != 1:
+                if matched:
+                    return {}
+            elif not str(defendant_name or "").strip() or _arrest_name_fits(
+                str(matched[0].get("full_name") or ""), defendant_name
+            ):
+                return matched[0]
+            else:
+                return {}
         tokens = [t for t in re.sub(r"[^a-zA-Z0-9\s]", " ", defendant_name or "").split() if len(t) >= 2]
         if len(tokens) < 2:
             return {}
@@ -3582,9 +3627,8 @@ async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_n
             clean_c = re.sub(r"\s+county\b", "", county, flags=re.I).strip()
             if clean_c:
                 clauses.append({"county": {"$regex": f"^{re.escape(clean_c)}$", "$options": "i"}})
-        rows = await arrests.find({"$and": clauses}, proj).sort("scraped_at", -1).limit(5).to_list(length=5)
-        distinct = {re.sub(r"[^a-z]", "", str(r.get("full_name") or "").lower()) for r in rows}
-        if len(distinct) == 1 and rows:
+        rows = await _rows({"$and": clauses})
+        if len(rows) == 1 and _arrest_name_fits(str(rows[0].get("full_name") or ""), defendant_name):
             return rows[0]
     except Exception:
         return {}
@@ -3686,6 +3730,7 @@ async def create_shannon_docuseal_packet(
         def_party.get("name") or str(body.get("defendant_name") or ""),
         str(body.get("county") or def_party.get("county") or ""),
         str(body.get("booking_number") or def_party.get("bookingNumber") or def_party.get("booking_number") or ""),
+        state=bond_state,
     )
     if live_arrest and not body.get("state") and live_arrest.get("state"):
         bond_state = str(live_arrest["state"]).strip().upper() or bond_state
@@ -3788,11 +3833,14 @@ async def create_shannon_docuseal_packet(
         "indemnitor_email": indemnitors[0].get("email") if indemnitors else body.get("indemnitor_email"),
         "indemnitor_phone": indemnitors[0].get("phone") if indemnitors else body.get("indemnitor_phone"),
         "defendant_email": def_party.get("email") or f"admin+shannon-def-{packet_id.lower()}@shamrockbailbonds.biz",
-        "county": body.get("county") or def_party.get("county") or live_arrest.get("county") or "Lee",
+        "county": body.get("county") or def_party.get("county") or live_arrest.get("county") or "",
         "case_number": body.get("case_number") or live_arrest.get("case_number") or "TBN",
-        "poa_number": body.get("poa_number") or "TBN",
+        # Voice packets are unbound. A model-supplied POA is never written onto the form.
+        "poa_number": "TBN" if skip_bond_binding else str(body.get("poa_number") or "").strip(),
         "booking_number": body.get("booking_number") or def_party.get("bookingNumber") or live_arrest.get("booking_number") or "TBN",
-        "bond_amount": body.get("bond_amount") or def_party.get("bondAmount") or live_arrest.get("bond_amount") or 0,
+        "bond_amount": _positive_bond_amount(
+            body.get("bond_amount") or def_party.get("bondAmount") or live_arrest.get("bond_amount")
+        ),
         "charges": body.get("charges") or def_party.get("charges") or live_arrest.get("charges") or "",
         "charge_details": body.get("charge_details") or live_arrest.get("charge_details") or [],
         "include_bondsman": True,

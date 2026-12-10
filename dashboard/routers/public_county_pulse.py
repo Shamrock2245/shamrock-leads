@@ -7,14 +7,18 @@ local booking volume, typical bond ranges, and verified jail/courthouse info.
 SOC II / Privacy Guarantee:
   - Strictly ZERO PII: never queries or returns defendant names, booking
     numbers, case numbers, charges, DOBs, phones, emails, or individual rows.
-  - Only aggregate counts and rounded median/percentile bond amounts (when >=3
-    numeric bonds exist in the window) plus public county directory facts.
+  - Counts below 5 are suppressed. Published counts are floored to a multiple
+    of 5. Bond percentiles are published only when at least 8 numeric bonds
+    exist, and the exact sample size is not returned.
+  - Only Florida counties in the public jail directory are accepted.
+  - Unauthenticated. Per-IP and process-wide rate limits apply.
 """
 from __future__ import annotations
 
 import logging
 import re
 import time
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
@@ -32,7 +36,10 @@ public_county_pulse_bp = APIRouter(prefix="/api/public", tags=["public_county_pu
 
 _PULSE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _PULSE_TTL_SECS = 300.0
+_MIN_PUBLIC_COUNT = 5
+_MIN_BOND_SAMPLE = 8
 _CORE_SWFL_COUNTIES = ("lee", "collier", "charlotte", "sarasota", "manatee", "hendry", "desoto", "glades")
+_ALLOWED_COUNTY_KEYS = frozenset(FL_COUNTY_JAIL_INFO)
 _ALLOWED_PUBLIC_ORIGINS = frozenset(
     {
         "https://www.shamrockbailbonds.biz",
@@ -41,6 +48,11 @@ _ALLOWED_PUBLIC_ORIGINS = frozenset(
         "https://leads.shamrockbailbonds.biz",
     }
 )
+_RATE_WINDOW_SECS = 60.0
+_RATE_MAX_PER_IP = 30
+_RATE_MAX_GLOBAL = 120
+_RATE_HITS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_GLOBAL: deque[float] = deque()
 
 
 def _cors_headers(request: Request) -> dict[str, str]:
@@ -52,14 +64,82 @@ def _cors_headers(request: Request) -> dict[str, str]:
     return headers
 
 
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded[:64]
+    if request.client and request.client.host:
+        return str(request.client.host)[:64]
+    return "unknown"
+
+
+def _prune(bucket: deque[float], now: float) -> None:
+    cutoff = now - _RATE_WINDOW_SECS
+    while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+
+
+def pulse_rate_allowed(ip: str, *, now: float | None = None) -> bool:
+    """Token bucket. False when this IP or the process is over the public cap."""
+    stamp = time.monotonic() if now is None else now
+    ip_bucket = _RATE_HITS[ip or "unknown"]
+    _prune(ip_bucket, stamp)
+    _prune(_RATE_GLOBAL, stamp)
+    if len(ip_bucket) >= _RATE_MAX_PER_IP or len(_RATE_GLOBAL) >= _RATE_MAX_GLOBAL:
+        return False
+    ip_bucket.append(stamp)
+    _RATE_GLOBAL.append(stamp)
+    return True
+
+
+def reset_pulse_limits() -> None:
+    """Test helper."""
+    _RATE_HITS.clear()
+    _RATE_GLOBAL.clear()
+
+
 def _round_250(val: float) -> int:
     return int(round(val / 250.0) * 250)
 
 
-async def _compute_county_pulse(county_raw: str) -> dict[str, Any]:
-    county_key, county_display = _clean_county_key(county_raw)
-    if not county_key:
-        county_key, county_display = "lee", "Lee"
+def _publish_count(n: int) -> int | None:
+    """Suppress 1–4. Floor larger counts to a multiple of 5. Zero stays zero."""
+    if n <= 0:
+        return 0
+    if n < _MIN_PUBLIC_COUNT:
+        return None
+    return (n // _MIN_PUBLIC_COUNT) * _MIN_PUBLIC_COUNT
+
+
+def _resolve_public_county(county_raw: str) -> tuple[str, str] | None:
+    county_key, _display = _clean_county_key(county_raw)
+    if county_key not in _ALLOWED_COUNTY_KEYS:
+        return None
+    display = str((FL_COUNTY_JAIL_INFO.get(county_key) or {}).get("county") or "").strip()
+    if not display:
+        return None
+    return county_key, display
+
+
+def _unavailable(county_display: str, county_key: str) -> dict[str, Any]:
+    return {
+        "success": False,
+        "unavailable": True,
+        "county": county_display,
+        "county_slug": county_key.replace(" ", "-"),
+        "state": "FL",
+        "bookings_24h": None,
+        "bookings_7d": None,
+        "counts_suppressed": True,
+        "bond_range": None,
+    }
+
+
+async def _compute_county_pulse(county_raw: str) -> dict[str, Any] | None:
+    resolved = _resolve_public_county(county_raw)
+    if resolved is None:
+        return None
+    county_key, county_display = resolved
 
     now_mono = time.monotonic()
     cached = _PULSE_CACHE.get(county_key)
@@ -76,10 +156,12 @@ async def _compute_county_pulse(county_raw: str) -> dict[str, Any]:
 
     try:
         arrests = get_collection("arrests")
-        county_pat = {"$regex": f"^{re.escape(county_display)}$", "$options": "i"}
-        # Projection excludes ALL PII fields — only scraped_at and numeric bond amount!
         rows = await arrests.find(
-            {"county": county_pat, "scraped_at": {"$gte": since_7d.isoformat()}},
+            {
+                "state": "FL",
+                "county": {"$regex": f"^{re.escape(county_display)}$", "$options": "i"},
+                "scraped_at": {"$gte": since_7d.isoformat()},
+            },
             {"_id": 0, "scraped_at": 1, "bond_amount": 1, "bond_amount_raw": 1},
         ).limit(1500).to_list(length=1500)
 
@@ -104,9 +186,14 @@ async def _compute_county_pulse(county_raw: str) -> dict[str, Any]:
                 bond_values.append(amt)
     except Exception as exc:
         logger.warning("[county_pulse] aggregate query failed for %s: %s", county_key, type(exc).__name__)
+        return _unavailable(county_display, county_key)
+
+    published_24h = _publish_count(bookings_24h)
+    published_7d = _publish_count(bookings_7d)
+    suppressed = published_24h is None or published_7d is None
 
     bond_range = None
-    if len(bond_values) >= 3:
+    if len(bond_values) >= _MIN_BOND_SAMPLE:
         bond_values.sort()
         p25 = bond_values[len(bond_values) // 4]
         p75 = bond_values[(len(bond_values) * 3) // 4]
@@ -114,19 +201,21 @@ async def _compute_county_pulse(county_raw: str) -> dict[str, Any]:
             "median_bond": _round_250(float(median(bond_values))),
             "typical_min": _round_250(float(p25)),
             "typical_max": _round_250(float(p75)),
-            "sample_size": len(bond_values),
+            "sample_at_least": (len(bond_values) // _MIN_PUBLIC_COUNT) * _MIN_PUBLIC_COUNT,
         }
 
     jail = FL_COUNTY_JAIL_INFO.get(county_key) or {}
     court = FL_COUNTY_COURTHOUSE_INFO.get(county_key) or {}
     payload = {
         "success": True,
+        "unavailable": False,
         "county": county_display,
         "county_slug": county_key.replace(" ", "-"),
         "state": "FL",
         "updated_at": now.isoformat(),
-        "bookings_24h": bookings_24h,
-        "bookings_7d": bookings_7d,
+        "bookings_24h": published_24h,
+        "bookings_7d": published_7d,
+        "counts_suppressed": suppressed,
         "bond_range": bond_range,
         "jail_name": jail.get("jail_name", ""),
         "jail_address": jail.get("jail_address", ""),
@@ -147,10 +236,27 @@ async def _compute_county_pulse(county_raw: str) -> dict[str, Any]:
     return payload
 
 
+def _limited(request: Request) -> JSONResponse | None:
+    if pulse_rate_allowed(_client_ip(request)):
+        return None
+    return JSONResponse(
+        {"success": False, "error": "rate_limited"},
+        status_code=429,
+        headers=_cors_headers(request),
+    )
+
+
 @public_county_pulse_bp.get("/county-pulse")
 async def public_county_pulse_summary(request: Request):
     """Zero-PII aggregate pulse for core SWFL counties."""
-    results = [await _compute_county_pulse(c) for c in _CORE_SWFL_COUNTIES]
+    limited = _limited(request)
+    if limited is not None:
+        return limited
+    results = []
+    for county in _CORE_SWFL_COUNTIES:
+        row = await _compute_county_pulse(county)
+        if row is not None:
+            results.append(row)
     return JSONResponse(
         {
             "success": True,
@@ -165,5 +271,21 @@ async def public_county_pulse_summary(request: Request):
 @public_county_pulse_bp.get("/county-pulse/{county}")
 async def public_county_pulse_one(county: str, request: Request):
     """Zero-PII aggregate live pulse for one Florida county."""
+    limited = _limited(request)
+    if limited is not None:
+        return limited
+    if _resolve_public_county(county) is None:
+        return JSONResponse(
+            {"success": False, "error": "unknown_county"},
+            status_code=404,
+            headers=_cors_headers(request),
+        )
     data = await _compute_county_pulse(county)
-    return JSONResponse(data, headers=_cors_headers(request))
+    if data is None:
+        return JSONResponse(
+            {"success": False, "error": "unknown_county"},
+            status_code=404,
+            headers=_cors_headers(request),
+        )
+    status = 200 if data.get("success") else 503
+    return JSONResponse(data, status_code=status, headers=_cors_headers(request))

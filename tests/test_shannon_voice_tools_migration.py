@@ -374,22 +374,24 @@ def test_email_paperwork_blocks_jail_email_and_sends_gmail_bb_and_staff_alert(mo
     fake_gmail = MagicMock()
     fake_gmail.send_email.return_value = {"success": True, "id": "msg_123", "error": None}
 
+    packet_mock = AsyncMock(
+        return_value=(
+            {
+                "success": True,
+                "packet_id": "SH-TEST-1",
+                "submission_id": 42,
+                "indemnitor_sign_url": "https://sign.shamrockbailbonds.biz/s/abc",
+                "payment_link": "https://swipesimple.com/links/lnk_test",
+                "portal_url": "https://paperwork.shamrockbailbonds.biz",
+                "surety_id": "osi",
+                "pending_staff_match": True,
+            },
+            200,
+        )
+    )
     with patch(
         "dashboard.routers.paperwork.create_shannon_docuseal_packet",
-        new=AsyncMock(
-            return_value=(
-                {
-                    "success": True,
-                    "packet_id": "SH-TEST-1",
-                    "submission_id": 42,
-                    "indemnitor_sign_url": "https://sign.shamrockbailbonds.biz/s/abc",
-                    "payment_link": "https://swipesimple.com/links/lnk_test",
-                    "portal_url": "https://paperwork.shamrockbailbonds.biz",
-                    "surety_id": "osi",
-                },
-                200,
-            )
-        ),
+        new=packet_mock,
     ), patch(
         "dashboard.services.gmail_reader.GmailReaderService",
         return_value=fake_gmail,
@@ -416,9 +418,105 @@ def test_email_paperwork_blocks_jail_email_and_sends_gmail_bb_and_staff_alert(mo
     assert data_ok["emailed"] is True
     assert data_ok["texted"] is True
     assert data_ok["status"] == "sent"
+    assert packet_mock.await_args.kwargs.get("skip_bond_binding") is True
     fake_gmail.send_email.assert_called_once()
     assert len(fake_alerts) == 1
     assert "DOCUSEAL PACKET SENT" in fake_alerts[0][1]
+
+
+def test_email_paperwork_refuses_bound_packet_and_defendant_email():
+    from dashboard.routers import shannon_voice_tools as svt
+
+    db = _FakeDB()
+    same = _make_request(
+        "/api/paperwork/shannon/email-paperwork",
+        {
+            "indemnitor_email": "same@example.com",
+            "defendant_email": "same@example.com",
+            "defendant_name": "John Doe",
+        },
+    )
+    with patch.object(svt, "get_collection", db.get_collection):
+        refused = json.loads(asyncio.run(svt.shannon_email_paperwork_tool(same)).body.decode())
+    assert refused["success"] is False
+    assert refused["error"] == "signer_is_defendant"
+
+    bound = AsyncMock(
+        return_value=(
+            {
+                "success": True,
+                "packet_id": "SH-BOUND",
+                "pending_staff_match": False,
+                "indemnitor_sign_url": "https://sign.shamrockbailbonds.biz/s/abc",
+            },
+            200,
+        )
+    )
+    with patch.object(svt, "get_collection", db.get_collection), patch(
+        "dashboard.routers.paperwork.create_shannon_docuseal_packet", new=bound
+    ), patch(
+        "dashboard.services.gmail_reader.GmailReaderService"
+    ) as gmail:
+        resp = asyncio.run(
+            svt.shannon_email_paperwork_tool(
+                _make_request(
+                    "/api/paperwork/shannon/email-paperwork",
+                    {
+                        "indemnitor_email": "jane@example.com",
+                        "indemnitor_name": "Jane Doe",
+                        "defendant_name": "John Doe",
+                    },
+                )
+            )
+        )
+    body = json.loads(resp.body.decode())
+    assert body["success"] is False
+    assert body["error"] == "staff_match_required"
+    gmail.assert_not_called()
+
+
+def test_unapproved_voice_link_is_not_texted():
+    from dashboard.routers import shannon_voice_tools as svt
+
+    req = _make_request(
+        "/api/paperwork/shannon/send-sms",
+        {"to_phone": "2395550199", "message": "Pay here https://evil.example/pay"},
+    )
+    with patch(
+        "dashboard.services.bb_client.send_shannon_voice_text", new=AsyncMock()
+    ) as mock_bb:
+        resp = asyncio.run(svt.shannon_send_sms(req))
+    data = json.loads(resp.body.decode())
+    assert data["success"] is False
+    assert data["error"] == "unapproved_link"
+    mock_bb.assert_not_awaited()
+
+
+def test_arrest_lookup_fails_closed_on_ambiguous_name_or_booking():
+    from dashboard.routers.paperwork import _lookup_unambiguous_arrest
+
+    arrests = _FakeCollection(
+        [
+            {"full_name": "John Smith", "booking_number": "B1", "state": "FL", "county": "Lee", "bond_amount": 5000, "charges": "BATTERY"},
+            {"full_name": "John Smith", "booking_number": "B2", "state": "FL", "county": "Lee", "bond_amount": 9000, "charges": "THEFT"},
+            {"full_name": "Maria Gomez", "booking_number": "SHARED", "state": "FL", "county": "Lee", "charges": "DUI"},
+            {"full_name": "Maria Gomez", "booking_number": "SHARED", "state": "GA", "county": "Lee", "charges": "OTHER"},
+        ]
+    )
+
+    async def _run():
+        with patch("dashboard.routers.paperwork.get_collection", return_value=arrests):
+            ambiguous = await _lookup_unambiguous_arrest("John Smith", "", "", state="FL")
+            unique = await _lookup_unambiguous_arrest("Maria Gomez", "Lee", "SHARED", state="FL")
+            mismatch = await _lookup_unambiguous_arrest("Other Person", "", "B1", state="FL")
+        return ambiguous, unique, mismatch
+
+    ambiguous, unique, mismatch = asyncio.run(_run())
+    assert ambiguous == {}
+    assert unique.get("booking_number") == "SHARED"
+    assert unique.get("state") == "FL"
+    assert unique.get("charges") == "DUI"
+    assert mismatch == {}
 
 
 def test_schedule_office_visit_texts_1528_broadway_and_alerts_staff(monkeypatch):

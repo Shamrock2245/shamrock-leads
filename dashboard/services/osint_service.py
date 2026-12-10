@@ -101,16 +101,32 @@ _LEGACY_LURE_PATH_MAP: Dict[str, str] = {
 _DEFAULT_TRAPE_LURE_URL = "https://www.shamrockbailbonds.biz/portal-defendant"
 
 
+_ALLOWED_LURE_HOSTS = frozenset({
+    "www.shamrockbailbonds.biz",
+    "shamrockbailbonds.biz",
+    "paperwork.shamrockbailbonds.biz",
+    "leads.shamrockbailbonds.biz",
+    "sign.shamrockbailbonds.biz",
+})
+
+
 def normalize_trape_lure_url(raw_url: Optional[str]) -> str:
-    """Resolve a Trape lure URL, remapping dead legacy 404 Wix paths to live 200 pages."""
+    """Resolve a Trape lure URL to an allowlisted Shamrock HTTPS page.
+
+    Dead legacy Wix paths are remapped to live 200 pages. Any other host,
+    scheme, or credentialed URL falls back to the default Shamrock page so
+    ``/track/{session_id}`` cannot be used as an open redirect.
+    """
     url = str(raw_url or "").strip()
-    if not url or not url.lower().startswith(("http://", "https://")):
+    if not url or not url.lower().startswith("https://") or "\\" in url:
         return _DEFAULT_TRAPE_LURE_URL
     from urllib.parse import urlparse
 
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     path = (parsed.path or "").rstrip("/").lower()
+    if parsed.username or parsed.password or host not in _ALLOWED_LURE_HOSTS:
+        return _DEFAULT_TRAPE_LURE_URL
     if host in ("shamrockbailbonds.biz", "www.shamrockbailbonds.biz") and path in _LEGACY_LURE_PATH_MAP:
         return _LEGACY_LURE_PATH_MAP[path]
     return url

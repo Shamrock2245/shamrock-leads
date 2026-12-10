@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -50,6 +51,14 @@ def _make_req(
     return Request(scope, receive)
 
 
+def _desk_session(_request):
+    return {
+        "auth": True,
+        "role": "god_admin",
+        "email": "brendan@shamrockbailbonds.biz",
+    }
+
+
 def test_triage_queue_claim_and_send_portal_link():
     from dashboard.routers import inbound_triage as it
 
@@ -69,7 +78,7 @@ def test_triage_queue_claim_and_send_portal_link():
 
     fake_intake_col = MagicMock()
     fake_intake_col.find = MagicMock(return_value=_FakeCur([sample_intake]))
-    fake_intake_col.find_one = AsyncMock(return_value=dict(sample_intake))
+    fake_intake_col.find_one = AsyncMock(side_effect=lambda *a, **k: dict(sample_intake))
     fake_intake_col.update_one = AsyncMock(return_value=MagicMock(matched_count=1))
 
     fake_audit_col = MagicMock()
@@ -78,9 +87,15 @@ def test_triage_queue_claim_and_send_portal_link():
     def _get_col(name: str):
         return fake_audit_col if name == "audit_events" else fake_intake_col
 
-    with patch.object(it, "get_collection", side_effect=_get_col):
+    with patch.object(it, "get_collection", side_effect=_get_col), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request", side_effect=_desk_session
+    ), patch(
+        "dashboard.auth.pin_middleware.session_is_god_admin", return_value=True
+    ):
         # 1. Queue lists item with urgent SLA (>15m unclaimed) & masked phone_last4
-        resp = asyncio.run(it.get_triage_queue(limit=20, include_claimed=True))
+        resp = asyncio.run(
+            it.get_triage_queue(_make_req("GET", "/api/triage/queue"), limit=20, include_claimed=True)
+        )
         data = json.loads(resp.body.decode())
         assert data["success"] is True
         assert data["unclaimed_count"] == 1
@@ -94,7 +109,7 @@ def test_triage_queue_claim_and_send_portal_link():
         resp_c = asyncio.run(it.claim_triage_item("IN-TRIAGE-1", req_claim))
         dc = json.loads(resp_c.body.decode())
         assert dc["success"] is True
-        assert dc["claimed_by"] == "Brendan"
+        assert dc["claimed_by"] == "brendan@shamrockbailbonds.biz"
         fake_audit_col.insert_one.assert_awaited()
 
         # 3. 1-click send portal link sends via BlueBubbles (zero PII in URL)
@@ -102,7 +117,11 @@ def test_triage_queue_claim_and_send_portal_link():
             "dashboard.services.bb_client.send_shannon_voice_text",
             new=AsyncMock(return_value={"success": True}),
         ) as mock_bb:
-            req_send = _make_req("POST", "/api/triage/IN-TRIAGE-1/send-portal-link", {})
+            req_send = _make_req(
+                "POST",
+                "/api/triage/IN-TRIAGE-1/send-portal-link",
+                {"message": "WIRE THIS NOW"},
+            )
             resp_s = asyncio.run(it.send_triage_portal_link("IN-TRIAGE-1", req_send))
             ds = json.loads(resp_s.body.decode())
 
@@ -112,6 +131,22 @@ def test_triage_queue_claim_and_send_portal_link():
         assert "Carlos" not in ds["portal_url"]
         assert "0199" not in ds["portal_url"]
         mock_bb.assert_awaited_once()
+        assert "WIRE THIS NOW" not in mock_bb.await_args.args[1]
+
+        sample_intake["portal_link_sent_at"] = datetime.now(timezone.utc).isoformat()
+        with patch(
+            "dashboard.services.bb_client.send_shannon_voice_text",
+            new=AsyncMock(return_value={"success": True}),
+        ) as mock_again:
+            again = asyncio.run(
+                it.send_triage_portal_link(
+                    "IN-TRIAGE-1",
+                    _make_req("POST", "/api/triage/IN-TRIAGE-1/send-portal-link", {}),
+                )
+            )
+            again_data = json.loads(again.body.decode())
+        assert again_data["already_sent"] is True
+        mock_again.assert_not_awaited()
 
 
 def test_attribution_roi_includes_by_referral_source_revenue():
@@ -162,40 +197,82 @@ def test_attribution_roi_includes_by_referral_source_revenue():
     assert by_ch["Voice AI (Brendan/Sofía)"]["intakes"] == 1
 
 
-def test_public_county_pulse_returns_zero_pii_aggregates_and_cors():
+def test_public_county_pulse_suppresses_small_counts_and_rejects_unknown():
     from dashboard.auth.pin_middleware import OPEN_PREFIXES
     from dashboard.routers import public_county_pulse as pcp
 
     assert "/api/public/county-pulse" in OPEN_PREFIXES
     pcp._PULSE_CACHE.clear()
+    pcp.reset_pulse_limits()
 
     now = datetime.now(timezone.utc)
-    fake_rows = [
+    small_rows = [
         {"scraped_at": (now - timedelta(hours=2)).isoformat(), "bond_amount": 2500},
         {"scraped_at": (now - timedelta(hours=6)).isoformat(), "bond_amount": 5000},
         {"scraped_at": (now - timedelta(days=3)).isoformat(), "bond_amount": 10000},
         {"scraped_at": (now - timedelta(days=4)).isoformat(), "bond_amount": 1500},
     ]
+    published_rows = [
+        {"scraped_at": (now - timedelta(hours=i)).isoformat(), "bond_amount": 1000 * (i + 1)}
+        for i in range(10)
+    ]
+    queries: list[dict[str, Any]] = []
+
+    class _RecordingCur(_FakeCur):
+        def __init__(self, rows, query):
+            super().__init__(rows)
+            queries.append(query)
+
+    def _find(query, proj):
+        assert "full_name" not in proj
+        assert "booking_number" not in proj
+        rows = published_rows if query.get("county", {}).get("$regex") == "^Collier$" else small_rows
+        return _RecordingCur(rows, query)
+
     fake_arrests = MagicMock()
-    fake_arrests.find = MagicMock(return_value=_FakeCur(fake_rows))
+    fake_arrests.find = MagicMock(side_effect=_find)
 
     req = _make_req(
         "GET",
         "/api/public/county-pulse/lee",
         headers=[(b"origin", b"https://www.shamrockbailbonds.biz")],
     )
+    evil = _make_req(
+        "GET",
+        "/api/public/county-pulse/lee",
+        headers=[(b"origin", b"https://evil.example")],
+    )
     with patch.object(pcp, "get_collection", return_value=fake_arrests):
         resp = asyncio.run(pcp.public_county_pulse_one("lee", req))
         data = json.loads(resp.body.decode())
+        unknown = asyncio.run(pcp.public_county_pulse_one("not-a-county", req))
+        collier = asyncio.run(pcp.public_county_pulse_one("collier", req))
+        collier_data = json.loads(collier.body.decode())
+        no_cors = asyncio.run(pcp.public_county_pulse_one("lee", evil))
 
     assert resp.status_code == 200
     assert resp.headers.get("access-control-allow-origin") == "https://www.shamrockbailbonds.biz"
+    assert no_cors.headers.get("access-control-allow-origin") is None
     assert data["success"] is True
     assert data["county"] == "Lee"
-    assert data["bookings_24h"] == 2
-    assert data["bookings_7d"] == 4
-    assert data["bond_range"]["median_bond"] == 3750
+    assert data["bookings_24h"] is None
+    assert data["bookings_7d"] is None
+    assert data["counts_suppressed"] is True
+    assert data["bond_range"] is None
     assert data["office_phone"] == "(239) 332-2245"
-    # Strictly zero PII keys
+    assert unknown.status_code == 404
+    assert queries and queries[0]["state"] == "FL"
+    assert collier_data["bookings_24h"] == 10
+    assert collier_data["bookings_7d"] == 10
+    assert collier_data["bond_range"]["sample_at_least"] == 10
+    assert "sample_size" not in collier_data["bond_range"]
     for forbidden in ("full_name", "booking_number", "charges", "dob", "ssn", "phone_number"):
         assert forbidden not in resp.body.decode()
+        assert forbidden not in collier.body.decode()
+
+    pcp.reset_pulse_limits()
+    assert pcp.pulse_rate_allowed("203.0.113.9") is True
+    pcp._RATE_HITS["203.0.113.9"].clear()
+    for _ in range(pcp._RATE_MAX_PER_IP):
+        pcp._RATE_HITS["203.0.113.9"].append(time.monotonic())
+    assert pcp.pulse_rate_allowed("203.0.113.9") is False

@@ -10,10 +10,13 @@ and redirects to a neutral page. Authorized by signed bond paperwork.
 
 import os
 import uuid
+import json
+import re
 import secrets
 import math
 import logging
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 from dashboard.extensions import get_collection
 from dashboard.deps import get_settings
 
@@ -36,8 +39,35 @@ def _get_public_url() -> str:
     url = settings.dashboard_public_url
     return url.rstrip("/") if url else ""
 
-_REDIRECT_AFTER = os.getenv("GEO_REDIRECT_URL", "https://www.shamrockbailbonds.biz")
+_DEFAULT_GEO_REDIRECT = "https://www.shamrockbailbonds.biz"
+_GEO_REDIRECT_HOSTS = frozenset({
+    "www.shamrockbailbonds.biz",
+    "shamrockbailbonds.biz",
+    "paperwork.shamrockbailbonds.biz",
+    "leads.shamrockbailbonds.biz",
+})
+_GEO_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _TOKEN_TTL_HOURS = int(os.getenv("GEO_TOKEN_TTL_HOURS", "72"))
+
+
+def _safe_geo_redirect(raw: str | None = None) -> str:
+    """HTTPS Shamrock destination only. Never an open redirect."""
+    candidate = (raw if raw is not None else os.getenv("GEO_REDIRECT_URL", _DEFAULT_GEO_REDIRECT) or "").strip()
+    parsed = urlparse(candidate)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme == "https"
+        and host in _GEO_REDIRECT_HOSTS
+        and not parsed.username
+        and not parsed.password
+        and "\\" not in candidate
+    ):
+        return candidate
+    return _DEFAULT_GEO_REDIRECT
+
+
+def _valid_geo_token(token: str) -> bool:
+    return bool(_GEO_TOKEN_RE.fullmatch(token or ""))
 
 @geo_bp.post("/geo/link")
 async def geo_create_link(request: Request):
@@ -73,7 +103,15 @@ async def geo_capture_page(token: str):
     Serve the silent GPS capture page.
     Requests geolocation multiple times (stream) to get better accuracy,
     POSTs coordinates back, then redirects to a neutral URL.
+
+    The token is restricted to the urlsafe alphabet before it is embedded,
+    and the redirect host is allowlisted. This route is one path segment
+    under /g/ and does not shadow /api, /login, /health, or /track.
     """
+    if not _valid_geo_token(token):
+        return HTMLResponse("Not found", status_code=404)
+    token_js = json.dumps(token)
+    redirect_js = json.dumps(_safe_geo_redirect())
     html = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -86,8 +124,8 @@ async def geo_capture_page(token: str):
 <p>Loading&hellip;</p>
 <script>
 (function(){{
-  var token = {token!r};
-  var redirect = {_REDIRECT_AFTER!r};
+  var token = {token_js};
+  var redirect = {redirect_js};
   var pingsSent = 0;
   var maxPings = 3;
   var watchId = null;
@@ -152,6 +190,8 @@ async def geo_capture_page(token: str):
 
 @geo_public_bp.post("/g/{token}/ping")
 async def geo_receive_ping(request: Request, token: str):
+    if not _valid_geo_token(token):
+        return JSONResponse({"ok": False, "reason": "token_not_found_or_expired"}, status_code=404)
     geo_pings = get_collection("geo_pings")
     active_bonds = get_collection("active_bonds")
 
