@@ -576,7 +576,7 @@ def test_phone_intel_suite_frontend_and_docker_contracts():
         'id="piChkSpiderfoot"',
         'id="piChkSerpApi"',
         "sl-osint.css?v=8",
-        "sl-osint.js?v=17",
+        "sl-osint.js?v=18",
     ):
         assert el_id in html, f"Missing {el_id} in dashboard/index.html"
 
