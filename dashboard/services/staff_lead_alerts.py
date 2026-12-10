@@ -271,6 +271,8 @@ def format_event_staff_alert(
         "office_visit": "🏢 OFFICE VISIT REQUESTED",
         "id_uploaded": "🪪 ID PHOTO UPLOADED",
         "paperwork_signed": "✍️ DOCUSEAL PACKET SIGNED",
+        "paperwork_sent": "📄 DOCUSEAL PACKET SENT",
+        "transfer_requested": "📞 LIVE TRANSFER REQUESTED",
         "payment_received": "💰 PAYMENT RECEIVED",
         "portal_submission": "📋 PAPERWORK PORTAL UPDATE",
         "voice_attention": "🎙️ VOICE CALL NEEDS ATTENTION",

@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-10 (Complete FastAPI Migration of All ElevenLabs Voice Tools)
+
+### Added
+- **Migrated remaining 9 ElevenLabs voice tools off GAS onto Hetzner FastAPI (`dashboard/routers/shannon_voice_tools.py`, `dashboard/routers/paperwork.py`, `dashboard/services/staff_lead_alerts.py`):** Added `/api/paperwork/shannon/transfer-to-bondsman` (live Twilio parallel-ring transfer + loop guard + immediate `9365`/`7008`/`0178` staff alert), `/check-client-account` (live MongoDB active bonds, court reminders, payment plans, payments, discharge status with non-PII redaction & disambiguation), `/save-paperwork-answers` (incremental non-wiping `paperwork_packets` + `intake_queue` upsert), `/email-paperwork` (shared `create_shannon_docuseal_packet` + Gmail API send + bounded 8s BlueBubbles text + staff alert, blocking jail domains), `/schedule-office-visit`, `/send-payment-link`, `/send-directions`, `/send-sms`, and `/caller-history` (MongoDB + Mem0). Zero new MongoDB collections added.
+- **Extended `scripts/upgrade_elevenlabs_agents.py`:** `--switch-tools-to-fastapi` now probes the deployed FastAPI endpoints live and switches all 13 active workspace tools off GAS/Netlify relays; added `--prune-duplicate-tools` to safely delete unreferenced retired/duplicate workspace tools (`send_paperwork`, duplicate `notify_bondsman`, duplicate `schedule_callback`).
+
+### Tests
+- `tests/test_shannon_voice_tools_migration.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-09 (Unified Staff Lead Alerts & ElevenLabs Voice Hardening)
 
 ### Added

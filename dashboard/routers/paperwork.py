@@ -3591,29 +3591,8 @@ async def _lookup_unambiguous_arrest(defendant_name: str, county: str, booking_n
     return {}
 
 
-@paperwork_bp.post("/paperwork/shannon/email")
-async def shannon_email_indemnitor_paperwork(request: Request):
-    """
-    Shannon voice exception: create a DocuSeal packet from a voice intake
-    and return indemnitor signing + payment links for GAS to email.
-
-    Supports BOTH OSI and Palmetto sureties, hydrates all collected
-    underwriting fields (marital/spouse, employer, housing, vehicle,
-    references 1–3, co-indemnitor, defendant details) plus unambiguous
-    live MongoDB arrest facts, and persists everything onto paperwork_packets.
-
-    Does not require Match/BondCase/POA. Staff still reviews in Super CRM.
-    Never emails the defendant. send_email is always false at DocuSeal.
-    """
-    denied = _require_control_auth(request, allow_machine=True)
-    if denied:
-        return denied
-
-    try:
-        body = await request.json() or {}
-    except Exception:
-        return JSONResponse({"success": False, "error": "invalid_json"}, status_code=400)
-
+async def create_shannon_docuseal_packet(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Core DocuSeal packet generator for voice intakes (shared by /email and /email-paperwork)."""
     from dashboard.services.docuseal_service import (
         DocuSealPacketValidationError,
         get_docuseal_service,
@@ -3693,9 +3672,9 @@ async def shannon_email_indemnitor_paperwork(request: Request):
 
     template_id = resolve_template_id_for_surety(surety_id)
     if not template_id:
-        return JSONResponse(
+        return (
             {"success": False, "error": "no_template", "surety_id": surety_id},
-            status_code=422,
+            422,
         )
 
     # Best-effort live MongoDB arrest enrichment (unambiguous match only).
@@ -3874,19 +3853,19 @@ async def shannon_email_indemnitor_paperwork(request: Request):
             skip_bond_binding=True,
         )
     except IndemnitorIdentityError as exc:
-        return JSONResponse(
+        return (
             {"success": False, "error": exc.code, "message": str(exc), "issues": exc.issues},
-            status_code=422,
+            422,
         )
     except DocuSealPacketValidationError as exc:
-        return JSONResponse({"success": False, "error": str(exc)}, status_code=422)
+        return ({"success": False, "error": str(exc)}, 422)
     except ChargeCapacityError as exc:
         from dashboard.services.charge_verbatim import capacity_error_body
 
-        return JSONResponse(capacity_error_body(exc), status_code=422)
+        return (capacity_error_body(exc), 422)
     except Exception as exc:
         logger.exception("shannon docuseal create failed")
-        return JSONResponse({"success": False, "error": str(exc)}, status_code=502)
+        return ({"success": False, "error": str(exc)}, 502)
 
     submitters = submission.get("submitters") or []
     indemnitor_link = ""
@@ -3943,18 +3922,47 @@ async def shannon_email_indemnitor_paperwork(request: Request):
     except Exception as exc:
         logger.warning("shannon packet mongo upsert failed: %s", exc)
 
-    return {
-        "success": True,
-        "packet_id": packet_id,
-        "submission_id": submission.get("submission_id"),
-        "indemnitor_sign_url": indemnitor_link,
-        "coindemnitor_sign_url": coindemnitor_link,
-        "defendant_sign_url": defendant_link,
-        "payment_link": payment_link,
-        "portal_url": portal_url,
-        "surety_id": surety_id,
-        "pending_staff_match": True,
-    }
+    return (
+        {
+            "success": True,
+            "packet_id": packet_id,
+            "submission_id": submission.get("submission_id"),
+            "indemnitor_sign_url": indemnitor_link,
+            "coindemnitor_sign_url": coindemnitor_link,
+            "defendant_sign_url": defendant_link,
+            "payment_link": payment_link,
+            "portal_url": portal_url,
+            "surety_id": surety_id,
+            "pending_staff_match": True,
+        },
+        200,
+    )
+
+
+@paperwork_bp.post("/paperwork/shannon/email")
+async def shannon_email_indemnitor_paperwork(request: Request):
+    """
+    Shannon voice exception: create a DocuSeal packet from a voice intake
+    and return indemnitor signing + payment links.
+
+    Supports BOTH OSI and Palmetto sureties, hydrates all collected
+    underwriting fields plus unambiguous live MongoDB arrest facts, and
+    persists everything onto paperwork_packets.
+    Never emails the defendant. send_email is always false at DocuSeal.
+    """
+    denied = _require_control_auth(request, allow_machine=True)
+    if denied:
+        return denied
+
+    try:
+        body = await request.json() or {}
+    except Exception:
+        return JSONResponse({"success": False, "error": "invalid_json"}, status_code=400)
+
+    payload, status_code = await create_shannon_docuseal_packet(body)
+    if status_code != 200:
+        return JSONResponse(payload, status_code=status_code)
+    return payload
 
 
 @paperwork_bp.post("/paperwork/{packet_id}/docuseal")

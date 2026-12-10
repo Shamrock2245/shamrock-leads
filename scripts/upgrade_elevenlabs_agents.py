@@ -331,10 +331,38 @@ def build_brendan_patch(current: dict) -> dict:
     cc = copy.deepcopy(current.get("conversation_config") or {})
     _strip_inline_tools(cc)
     ag = cc.setdefault("agent", {})
+    ag["first_message"] = "Hi, this is Brendan at Shamrock Bail Bonds. How can I help?"
     pr = ag.setdefault("prompt", {})
     base_prompt = str(pr.get("prompt") or "")
+    # Align persona everywhere to "Brendan" (never "Brendan's assistant") per owner instruction.
+    replacements = [
+        (
+            "You are Brendan's assistant at Shamrock Bail Bonds in Fort Myers, not Brendan himself.",
+            "You are Brendan at Shamrock Bail Bonds in Fort Myers.",
+        ),
+        (
+            "Hi, this is Brendan's assistant at Shamrock Bail Bonds. How can I help?",
+            "Hi, this is Brendan at Shamrock Bail Bonds. How can I help?",
+        ),
+        (
+            "If they ask whether you are Brendan, say you are Brendan's assistant, not Brendan himself, then help. ",
+            "",
+        ),
+        (
+            "If asked if you are AI, say you are Brendan's assistant at Shamrock, not Brendan himself.",
+            "If asked if you are AI, answer warmly that you're Shamrock Bail Bonds' 24/7 digital voice line for Brendan and offer to connect them directly to the office at 239-332-2245 anytime.",
+        ),
+        (
+            "You are Brendan's assistant, with complete customer service capability for Shamrock Bail Bonds:",
+            "You are Brendan, with complete customer service capability for Shamrock Bail Bonds:",
+        ),
+        ("Brendan's assistant", "Brendan"),
+    ]
+    for old, new in replacements:
+        base_prompt = base_prompt.replace(old, new)
     if "# Critical Handoff, Existing Paperwork & Lookup Rules" not in base_prompt:
-        pr["prompt"] = base_prompt.rstrip() + BRENDAN_PROMPT_ADDENDUM
+        base_prompt = base_prompt.rstrip() + BRENDAN_PROMPT_ADDENDUM
+    pr["prompt"] = base_prompt
 
     # Keep Brendan's English opening & existing Spanish transfer to Sofia untouched!
     asr = copy.deepcopy(cc.get("asr") or {})
@@ -347,6 +375,11 @@ def build_brendan_patch(current: dict) -> dict:
 
     wf = copy.deepcopy(current.get("workflow") or {})
     nodes = wf.get("nodes") or {}
+    if "n_greet" in nodes and isinstance(nodes["n_greet"], dict):
+        nodes["n_greet"]["additional_prompt"] = (
+            "The opening is already spoken. You are Brendan at Shamrock Bail Bonds. "
+            "How can I help? No hey. Keep that energy. Answer what they just said. Do not wait on a tool."
+        )
     if "n_a_conf_cb" in nodes and isinstance(nodes["n_a_conf_cb"], dict):
         nodes["n_a_conf_cb"]["additional_prompt"] = (
             "Say: 'I've notified our on-call bondsman and they will call you back shortly. "
@@ -413,57 +446,122 @@ def build_eric_patch(current: dict) -> dict:
     }
 
 
-def switch_tools_to_fastapi(api_key: str, tool_secret: str, dry_run: bool) -> int:
-    """Repoint slow GAS voice tools to Hetzner FastAPI ONLY after probing live 200s."""
-    base = "https://leads.shamrockbailbonds.biz/api/paperwork/shannon"
-    targets = {
-        "tool_5901kjtmxsfge3ksgvfsmhqzkv7t": ("calculate_premium", f"{base}/calculate-premium", {"bail_amount": 5000, "county": "Lee"}),
-        "tool_3901kjz6sacdekqaz7sv6rymbqda": ("notify_bondsman", f"{base}/notify-bondsman", None),
-        "tool_8001kjzg5xh5fxzt19axknfkh4mc": ("schedule_callback", f"{base}/schedule-callback", None),
-        "tool_8001kjtms1yzef1tefr1afg2q98y": ("create_intake", f"{base}/create-intake", None),
-    }
-    if not tool_secret:
-        print("ERROR: ELEVENLABS_TOOL_SECRET not set in .env; cannot configure FastAPI tool auth.")
-        return 2
+DEAD_OR_DUPLICATE_TOOL_IDS = {
+    "tool_4401kjz6dcxxeyfbr37eesvvz6h4": "send_paperwork (retired legacy GAS tool)",
+    "tool_3001kjzd9re3fcvtgcn8xj48jt91": "notify_bondsman (duplicate legacy GAS tool)",
+    "tool_0701kjw9jdkmfvktsbjy2yh6np7x": "schedule_callback (duplicate legacy GAS tool)",
+}
 
-    # Probe calculate-premium (read-only) to confirm new release is deployed live
-    probe_url = f"{base}/calculate-premium"
+
+def _probe_endpoint(url: str, tool_secret: str, payload: dict) -> tuple[bool, str]:
     req = urllib.request.Request(
-        probe_url,
-        data=json.dumps({"bail_amount": 5000, "county": "Lee"}).encode("utf-8"),
+        url,
+        data=json.dumps(payload).encode("utf-8"),
         method="POST",
         headers={"Content-Type": "application/json", "X-API-Key": tool_secret},
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             if resp.status != 200:
-                print(f"ABORT: {probe_url} returned HTTP {resp.status}. Deploy shamrock-leads to Hetzner first.")
-                return 1
+                return False, f"HTTP {resp.status}"
             body = json.loads(resp.read().decode("utf-8"))
-            if not body.get("success"):
-                print(f"ABORT: {probe_url} returned non-success payload: {body}")
-                return 1
-            print(f"✅ Probe succeeded: {probe_url} -> premium=${body.get('premium')}")
+            if not isinstance(body, dict) or not body.get("success"):
+                return False, f"non-success: {body}"
+            return True, str(body.get("status") or "ok")
     except Exception as exc:
-        print(f"ABORT: Live probe failed ({exc}). Deploy shamrock-leads to Hetzner before switching tools.")
-        return 1
+        return False, str(exc)
 
-    for tid, (name, url, _probe) in targets.items():
+
+def switch_tools_to_fastapi(api_key: str, tool_secret: str, dry_run: bool) -> int:
+    """Repoint all active GAS/Netlify voice tools to Hetzner FastAPI ONLY after probing live 200s."""
+    base = "https://leads.shamrockbailbonds.biz/api/paperwork/shannon"
+    targets = {
+        # Phase 1 (already migrated)
+        "tool_5901kjtmxsfge3ksgvfsmhqzkv7t": ("calculate_premium", f"{base}/calculate-premium", 12),
+        "tool_3901kjz6sacdekqaz7sv6rymbqda": ("notify_bondsman", f"{base}/notify-bondsman", 12),
+        "tool_8001kjzg5xh5fxzt19axknfkh4mc": ("schedule_callback", f"{base}/schedule-callback", 12),
+        "tool_8001kjtms1yzef1tefr1afg2q98y": ("create_intake", f"{base}/create-intake", 12),
+        # Phase 2 (remaining 7 GAS tools + 2 Netlify->GAS relays)
+        "tool_6201kjw9k6xff9p9qa8qtbjr8ya4": ("transfer_to_bondsman", f"{base}/transfer-to-bondsman", 15),
+        "tool_2901kjzg5v2wf4yte23246t61h7d": ("check_client_account", f"{base}/check-client-account", 12),
+        "tool_7001m0xjhw8efbp82qcm2a12mbvh": ("save_paperwork_answers", f"{base}/save-paperwork-answers", 12),
+        "tool_0501m0xjhwh5evqtfnhn50mb9bk7": ("email_paperwork_to_indemnitor", f"{base}/email-paperwork", 20),
+        "tool_4901kjzd9re2ery9tmkwjqhy8jn9": ("schedule_office_visit", f"{base}/schedule-office-visit", 12),
+        "tool_5001kjw9gw4fe0sv35wj7yfkeegk": ("send_payment_link", f"{base}/send-payment-link", 12),
+        "tool_3401kjw9ma8peapv05h210c1vp1v": ("send_directions", f"{base}/send-directions", 12),
+        "tool_3401kjzg5wxse9baveq36a7w0k9h": ("send_sms", f"{base}/send-sms", 12),
+        "tool_3801kjzf2nh8f49sd2jqam07kzja": ("check_caller_history", f"{base}/caller-history", 12),
+    }
+    if not tool_secret:
+        print("ERROR: ELEVENLABS_TOOL_SECRET not set in .env; cannot configure FastAPI tool auth.")
+        return 2
+
+    # Probe read-only endpoints across both shannon_voice_lookup and shannon_voice_tools
+    probes = [
+        (f"{base}/calculate-premium", {"bail_amount": 5000, "county": "Lee"}),
+        (f"{base}/check-client-account", {"defendant_name": "Probe Nonexistent Person"}),
+        (f"{base}/send-directions", {"county": "Lee", "location_type": "office"}),
+        (f"{base}/caller-history", {"caller_phone": ""}),
+    ]
+    for probe_url, probe_payload in probes:
+        ok, detail = _probe_endpoint(probe_url, tool_secret, probe_payload)
+        if not ok:
+            print(f"ABORT: Live probe failed for {probe_url} ({detail}). Deploy shamrock-leads to Hetzner first.")
+            return 1
+        print(f"✅ Probe succeeded: {probe_url} -> {detail}")
+
+    for tid, (name, url, timeout_secs) in targets.items():
         current = api_request(api_key, "GET", f"/v1/convai/tools/{tid}")
         cfg = copy.deepcopy(current.get("tool_config") or {})
         schema = cfg.setdefault("api_schema", {})
+        if schema.get("url") == url and cfg.get("response_timeout_secs") == timeout_secs:
+            print(f"⏭️  Already on FastAPI: {name} ({tid}) -> {url}")
+            continue
         schema["url"] = url
         schema["method"] = "POST"
         schema["request_headers"] = {
             "X-API-Key": tool_secret,
             "Content-Type": "application/json",
         }
-        cfg["response_timeout_secs"] = 12
+        cfg["response_timeout_secs"] = timeout_secs
         if dry_run:
-            print(f"[DRY-RUN] Would update tool {name} ({tid}) -> {url}")
+            print(f"[DRY-RUN] Would update tool {name} ({tid}) -> {url} (timeout={timeout_secs}s)")
         else:
             api_request(api_key, "PATCH", f"/v1/convai/tools/{tid}", {"tool_config": cfg})
-            print(f"✅ Switched tool {name} ({tid}) -> {url}")
+            print(f"✅ Switched tool {name} ({tid}) -> {url} (timeout={timeout_secs}s)")
+    return 0
+
+
+def prune_duplicate_tools(api_key: str, dry_run: bool) -> int:
+    """Safely delete retired/duplicate workspace tools ONLY if unreferenced by every agent."""
+    agents_resp = api_request(api_key, "GET", "/v1/convai/agents")
+    agents = agents_resp.get("agents") or []
+    referenced: set[str] = set()
+    for summary in agents:
+        aid = summary.get("agent_id")
+        if not aid:
+            continue
+        full = api_request(api_key, "GET", f"/v1/convai/agents/{aid}")
+        raw_json = json.dumps(full)
+        for tid in DEAD_OR_DUPLICATE_TOOL_IDS:
+            if tid in raw_json:
+                referenced.add(tid)
+
+    existing_resp = api_request(api_key, "GET", "/v1/convai/tools")
+    existing_ids = {t.get("id") for t in (existing_resp.get("tools") or [])}
+
+    for tid, desc in DEAD_OR_DUPLICATE_TOOL_IDS.items():
+        if tid not in existing_ids:
+            print(f"⏭️  Already deleted: {tid} ({desc})")
+            continue
+        if tid in referenced:
+            print(f"⚠️  SKIPPED {tid} ({desc}) — still referenced by an agent!")
+            continue
+        if dry_run:
+            print(f"[DRY-RUN] Would delete unreferenced tool {tid} ({desc})")
+        else:
+            api_request(api_key, "DELETE", f"/v1/convai/tools/{tid}")
+            print(f"🗑️  Deleted unreferenced tool {tid} ({desc})")
     return 0
 
 
@@ -472,6 +570,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Inspect patches without modifying live agents.")
     parser.add_argument("--apply-agents", action="store_true", help="Patch Sofia, Brendan, and Eric live.")
     parser.add_argument("--switch-tools-to-fastapi", action="store_true", help="Repoint GAS voice tools to FastAPI after verifying deploy.")
+    parser.add_argument("--prune-duplicate-tools", action="store_true", help="Delete unreferenced legacy/duplicate workspace tools.")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -483,7 +582,14 @@ def main() -> int:
         return 2
 
     if args.switch_tools_to_fastapi:
-        return switch_tools_to_fastapi(api_key, tool_secret, dry_run=args.dry_run)
+        rc = switch_tools_to_fastapi(api_key, tool_secret, dry_run=args.dry_run)
+        if rc != 0:
+            return rc
+        if not args.prune_duplicate_tools:
+            return 0
+
+    if args.prune_duplicate_tools:
+        return prune_duplicate_tools(api_key, dry_run=args.dry_run)
 
     if not args.apply_agents and not args.dry_run:
         parser.print_help()
