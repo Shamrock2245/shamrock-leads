@@ -80,6 +80,7 @@ def test_triage_queue_claim_and_send_portal_link():
     fake_intake_col.find = MagicMock(return_value=_FakeCur([sample_intake]))
     fake_intake_col.find_one = AsyncMock(side_effect=lambda *a, **k: dict(sample_intake))
     fake_intake_col.update_one = AsyncMock(return_value=MagicMock(matched_count=1))
+    fake_intake_col.find_one_and_update = AsyncMock(return_value={"intake_id": "IN-TRIAGE-1", "claimed_by": ""})
 
     fake_audit_col = MagicMock()
     fake_audit_col.insert_one = AsyncMock()
@@ -147,6 +148,94 @@ def test_triage_queue_claim_and_send_portal_link():
             again_data = json.loads(again.body.decode())
         assert again_data["already_sent"] is True
         mock_again.assert_not_awaited()
+
+
+class _ClaimStore:
+    """Applies the claim filters the handler builds. Enough to prove CAS."""
+
+    def __init__(self, doc: dict):
+        self.doc = dict(doc)
+
+    def _matches(self, flt: dict) -> bool:
+        if flt.get("intake_id") not in (None, self.doc.get("intake_id")) and "claimed_by" not in flt and "$or" not in flt:
+            return False
+        if "$or" in flt:
+            return any(self._matches(part) for part in flt["$or"])
+        claimed = flt.get("claimed_by", "__missing__")
+        current = self.doc.get("claimed_by", None)
+        if isinstance(claimed, dict) and "$in" in claimed:
+            return current in claimed["$in"]
+        if isinstance(claimed, dict) and "$nin" in claimed:
+            return current not in claimed["$nin"] and current not in (None, "")
+        if isinstance(claimed, dict) and "$exists" in claimed:
+            present = "claimed_by" in self.doc
+            return present if claimed["$exists"] else not present
+        if "intake_id" in flt and flt["intake_id"] != self.doc.get("intake_id"):
+            return False
+        return True
+
+    async def find_one_and_update(self, flt, update):
+        if not self._matches(flt):
+            return None
+        prior = dict(self.doc)
+        self.doc.update(update["$set"])
+        return prior
+
+    async def find_one(self, flt, _proj=None):
+        if flt.get("intake_id") != self.doc.get("intake_id"):
+            return None
+        return dict(self.doc)
+
+
+def test_legacy_staff_claim_can_be_taken_and_admin_released():
+    from dashboard.routers import inbound_triage as it
+
+    store = _ClaimStore({"intake_id": "IN-LEGACY", "claimed_by": "Staff"})
+    audit = MagicMock()
+    audit.insert_one = AsyncMock()
+
+    def _cols(name: str):
+        return audit if name == "audit_events" else store
+
+    staff = {"auth": True, "role": "staff", "email": "agent@shamrockbailbonds.biz"}
+    owner = {"auth": True, "role": "god_admin", "email": "owner@shamrockbailbonds.biz"}
+
+    with patch.object(it, "get_collection", side_effect=_cols), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request", return_value=staff
+    ), patch("dashboard.auth.pin_middleware.session_is_god_admin", return_value=False):
+        taken = asyncio.run(
+            it.claim_triage_item("IN-LEGACY", _make_req("POST", "/api/triage/IN-LEGACY/claim", {"action": "claim"}))
+        )
+        taken_body = json.loads(taken.body.decode())
+        # A second agent cannot take a real email claim.
+        other = {"auth": True, "role": "staff", "email": "other@shamrockbailbonds.biz"}
+
+    assert taken.status_code == 200
+    assert taken_body["claimed_by"] == "agent@shamrockbailbonds.biz"
+    assert store.doc["claimed_by"] == "agent@shamrockbailbonds.biz"
+    assert audit.insert_one.await_args.args[0]["legacy_claim"] is True
+
+    with patch.object(it, "get_collection", side_effect=_cols), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request", return_value=other
+    ), patch("dashboard.auth.pin_middleware.session_is_god_admin", return_value=False):
+        blocked = asyncio.run(
+            it.claim_triage_item("IN-LEGACY", _make_req("POST", "/api/triage/IN-LEGACY/claim", {"action": "unclaim"}))
+        )
+    assert blocked.status_code == 409
+    assert json.loads(blocked.body.decode())["error"] == "claim_held"
+    assert store.doc["claimed_by"] == "agent@shamrockbailbonds.biz"
+
+    with patch.object(it, "get_collection", side_effect=_cols), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request", return_value=owner
+    ), patch("dashboard.auth.pin_middleware.session_is_god_admin", return_value=True):
+        released = asyncio.run(
+            it.claim_triage_item("IN-LEGACY", _make_req("POST", "/api/triage/IN-LEGACY/claim", {"action": "unclaim"}))
+        )
+    assert released.status_code == 200
+    assert store.doc["claimed_by"] == ""
+    last_audit = audit.insert_one.await_args.args[0]
+    assert last_audit["admin_release"] is True
+    assert last_audit["previous_claimed_by"] == "agent@shamrockbailbonds.biz"
 
 
 def test_attribution_roi_includes_by_referral_source_revenue():

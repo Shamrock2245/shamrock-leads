@@ -99,6 +99,29 @@ def _session_required():
     return JSONResponse({"success": False, "error": "staff_session_required"}, status_code=401)
 
 
+# Claims written before the session-email actor existed. The old label fell
+# through to the literal "Staff" because request.state had no staff_email.
+_LEGACY_CLAIMANTS = ("Staff", "staff")
+
+
+def _claim_match(intake_id: str, actor: str) -> dict[str, Any]:
+    """Compare-and-set: free, ours, or a legacy placeholder. Not someone else's."""
+    return {
+        "intake_id": intake_id,
+        "$or": [
+            {"claimed_by": {"$in": [None, "", actor, *_LEGACY_CLAIMANTS]}},
+            {"claimed_by": {"$exists": False}},
+        ],
+    }
+
+
+def _unclaim_match(intake_id: str, actor: str, *, admin_release: bool) -> dict[str, Any]:
+    """Owner or legacy placeholder. God-Admin may release any live claim."""
+    if admin_release:
+        return {"intake_id": intake_id, "claimed_by": {"$nin": [None, ""]}}
+    return {"intake_id": intake_id, "claimed_by": {"$in": [actor, *_LEGACY_CLAIMANTS]}}
+
+
 def _source_label(raw: Any) -> str:
     key = str(raw or "").strip().lower()
     if not key:
@@ -259,34 +282,33 @@ async def claim_triage_item(intake_id: str, request: Request):
     actor = _actor_label(request, sess)
     now_iso = _now().isoformat()
 
+    from dashboard.auth.pin_middleware import session_is_god_admin
+
+    admin_release = action == "unclaim" and session_is_god_admin(request)
     col = get_collection("intake_queue")
     if action == "unclaim":
         upd = {"claimed_by": "", "claimed_at": "", "triage_status": "unclaimed", "updated_at": now_iso}
-        res = await col.update_one(
-            {"intake_id": intake_id, "claimed_by": actor},
-            {"$set": upd},
-        )
+        match = _unclaim_match(intake_id, actor, admin_release=admin_release)
     else:
         upd = {"claimed_by": actor, "claimed_at": now_iso, "triage_status": "claimed", "updated_at": now_iso}
-        res = await col.update_one(
-            {
-                "intake_id": intake_id,
-                "$or": [
-                    {"claimed_by": {"$in": [None, ""]}},
-                    {"claimed_by": {"$exists": False}},
-                    {"claimed_by": actor},
-                ],
-            },
-            {"$set": upd},
-        )
-    if res.matched_count == 0:
+        match = _claim_match(intake_id, actor)
+
+    prior = await col.find_one_and_update(match, {"$set": upd})
+    if not isinstance(prior, dict):
         existing = await col.find_one({"intake_id": intake_id}, {"_id": 0, "claimed_by": 1})
         if not isinstance(existing, dict):
             return JSONResponse({"success": False, "error": "intake_not_found"}, status_code=404)
+        held_by = str(existing.get("claimed_by") or "")
+        if action == "unclaim":
+            return JSONResponse(
+                {"success": False, "error": "not_claimed" if not held_by else "claim_held", "claimed_by": held_by},
+                status_code=409,
+            )
         return JSONResponse(
-            {"success": False, "error": "already_claimed", "claimed_by": str(existing.get("claimed_by") or "")},
+            {"success": False, "error": "already_claimed", "claimed_by": held_by},
             status_code=409,
         )
+    previous = str(prior.get("claimed_by") or "")
 
     try:
         await get_collection("audit_events").insert_one(
@@ -296,6 +318,9 @@ async def claim_triage_item(intake_id: str, request: Request):
                     "event_type": f"triage_{action}",
                     "intake_id": intake_id,
                     "actor": actor,
+                    "previous_claimed_by": previous,
+                    "admin_release": admin_release and previous not in ("", actor, *_LEGACY_CLAIMANTS),
+                    "legacy_claim": previous in _LEGACY_CLAIMANTS,
                     "timestamp": now_iso,
                 }
             )
