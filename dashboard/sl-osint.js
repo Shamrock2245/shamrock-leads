@@ -3255,7 +3255,7 @@
     const subjectId = ($('trapeSubjectId')?.value || '').trim();
     const subjectType = $('trapeSubjectType')?.value || 'defendant';
     const selTemplate = $('trapeLureTemplateSelect')?.value;
-    const lureUrl = (selTemplate === 'custom' ? $('trapeLureUrl')?.value : selTemplate) || 'https://shamrockbailbonds.biz/court-notice';
+    const lureUrl = (selTemplate === 'custom' ? $('trapeLureUrl')?.value : selTemplate) || 'https://www.shamrockbailbonds.biz/portal-defendant';
     const phone = ($('trapeSubjectPhone')?.value || '').trim();
 
     if (!subjectId) {
@@ -3308,9 +3308,9 @@
     }
 
     let defaultMsg = `Shamrock Bail Bonds Notice: Please verify your scheduled appearance status and case records at: ${trackingUrl}`;
-    if (lureUrl.includes('client-portal')) {
+    if (lureUrl.includes('paperwork.shamrockbailbonds.biz') || lureUrl.includes('client-portal')) {
       defaultMsg = `Shamrock Bail Bonds Portal: Please complete your required bond document sign-off here: ${trackingUrl}`;
-    } else if (lureUrl.includes('verify-checkin')) {
+    } else if (lureUrl.includes('portal-landing') || lureUrl.includes('verify-checkin')) {
       defaultMsg = `Shamrock Bail Bonds Alert: Complete your weekly GPS verification check-in here: ${trackingUrl}`;
     }
 

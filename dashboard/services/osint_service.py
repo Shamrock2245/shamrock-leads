@@ -92,6 +92,29 @@ _DEFAULT_TRAPE_SERVER = (
     or "https://leads.shamrockbailbonds.biz"
 ).rstrip("/")
 
+# Dead legacy Wix lure paths that returned 404 → live 200 OK Shamrock destinations.
+_LEGACY_LURE_PATH_MAP: Dict[str, str] = {
+    "/court-notice": "https://www.shamrockbailbonds.biz/portal-defendant",
+    "/client-portal": "https://paperwork.shamrockbailbonds.biz/",
+    "/verify-checkin": "https://www.shamrockbailbonds.biz/portal-landing",
+}
+_DEFAULT_TRAPE_LURE_URL = "https://www.shamrockbailbonds.biz/portal-defendant"
+
+
+def normalize_trape_lure_url(raw_url: Optional[str]) -> str:
+    """Resolve a Trape lure URL, remapping dead legacy 404 Wix paths to live 200 pages."""
+    url = str(raw_url or "").strip()
+    if not url or not url.lower().startswith(("http://", "https://")):
+        return _DEFAULT_TRAPE_LURE_URL
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = (parsed.path or "").rstrip("/").lower()
+    if host in ("shamrockbailbonds.biz", "www.shamrockbailbonds.biz") and path in _LEGACY_LURE_PATH_MAP:
+        return _LEGACY_LURE_PATH_MAP[path]
+    return url
+
 _ENGINE_KEYS = (
     "maigret",
     "whatsmyname",
@@ -1436,6 +1459,7 @@ class OSINTService:
     ) -> Dict:
         session_id = secrets.token_urlsafe(16)
         now = datetime.now(timezone.utc)
+        lure_url = normalize_trape_lure_url(lure_url)
         trape_server = OSINTService._trape_status()["server_url"]
         tracking_url = f"{trape_server}/track/{session_id}"
         doc = {

@@ -349,44 +349,44 @@ async def index(request: Request):
 async def trape_lure_redirect(request: Request, session_id: str):
     """
     Handle Trape tracking links natively.
-    Captures IP, User-Agent, and redirects to the lure_url.
-    Also updates the OSINT Trape session if it exists.
+    Captures IP, User-Agent, and redirects to the normalized live lure_url.
+    Also remaps legacy dead Wix 404 paths so previously-sent links never 404.
     """
     from dashboard.deps import get_collection
-    from dashboard.services.osint_service import get_osint_service
+    from dashboard.services.osint_service import get_osint_service, normalize_trape_lure_url
     from fastapi.responses import RedirectResponse
-    
+
+    fallback = "https://www.shamrockbailbonds.biz/portal-landing"
     try:
         svc = get_osint_service()
         trape_col = get_collection("osint_trape_sessions")
         session = await trape_col.find_one({"session_id": session_id})
-        
+
         if not session:
-            # Fallback redirect if session missing
-            return RedirectResponse("https://shamrockbailbonds.biz")
-            
-        lure_url = session.get("lure_url") or "https://shamrockbailbonds.biz"
-        
+            return RedirectResponse(fallback, status_code=302, headers={"Cache-Control": "no-store"})
+
+        lure_url = normalize_trape_lure_url(session.get("lure_url"))
+
         # Capture basic IP and UA
         ip_address = request.headers.get("X-Forwarded-For", request.client.host if request.client else "")
         if ip_address and "," in ip_address:
             ip_address = ip_address.split(",")[0].strip()
-            
+
         user_agent = request.headers.get("User-Agent", "")
-        
+
         await svc.update_trape_session(
             session_id=session_id,
             data={
                 "ip_address": ip_address,
                 "device_info": user_agent,
             },
-            actor="system"
+            actor="system",
         )
-        
-        return RedirectResponse(lure_url)
+
+        return RedirectResponse(lure_url, status_code=302, headers={"Cache-Control": "no-store"})
     except Exception as e:
         logger.error("Error handling /track/%s: %s", session_id, e)
-        return RedirectResponse("https://shamrockbailbonds.biz")
+        return RedirectResponse(fallback, status_code=302, headers={"Cache-Control": "no-store"})
 
 
 

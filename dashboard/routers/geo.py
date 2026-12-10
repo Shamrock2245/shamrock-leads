@@ -1,6 +1,6 @@
 from __future__ import annotations
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 """
 Geo-Link Blueprint — Silent Location Capture
 Generates one-time tracking tokens embedded in outbound texts.
@@ -19,6 +19,7 @@ from dashboard.deps import get_settings
 
 logger = logging.getLogger(__name__)
 geo_bp = APIRouter(prefix="/api", tags=["geo"])
+geo_public_bp = APIRouter(tags=["geo_public"])
 def haversine_distance(lat1, lon1, lat2, lon2):
     """Calculate distance in miles between two points."""
     R = 3958.8  # Earth radius in miles
@@ -66,7 +67,7 @@ async def geo_create_link(request: Request):
     short_url = f"{public_url}/g/{token}" if public_url else f"/g/{token}"
     return {"token": token, "url": short_url}
 
-@geo_bp.get("/g/{token}")
+@geo_public_bp.get("/g/{token}", response_class=HTMLResponse)
 async def geo_capture_page(token: str):
     """
     Serve the silent GPS capture page.
@@ -144,12 +145,12 @@ async def geo_capture_page(token: str):
 </script>
 </body>
 </html>"""
-    resp = await JSONResponse(html)
-    resp.headers["Content-Type"] = "text/html; charset=utf-8"
-    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-    return resp
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
-@geo_bp.post("/g/{token}/ping")
+@geo_public_bp.post("/g/{token}/ping")
 async def geo_receive_ping(request: Request, token: str):
     geo_pings = get_collection("geo_pings")
     active_bonds = get_collection("active_bonds")
@@ -161,7 +162,9 @@ async def geo_receive_ping(request: Request, token: str):
     source = data.get("source", "unknown")
 
     now = datetime.now(timezone.utc).isoformat()
-    ip_addr = request.headers.get("X-Forwarded-For", request.remote_addr or "")
+    ip_addr = request.headers.get("X-Forwarded-For") or (request.client.host if request.client else "")
+    if "," in ip_addr:
+        ip_addr = ip_addr.split(",")[0].strip()
     
     # If IP fallback, we could do a free IP-geo lookup here, but for now just record it
     if source == 'ip_fallback' or lat is None or lng is None:
@@ -262,7 +265,7 @@ async def geo_receive_ping(request: Request, token: str):
 
     return {"ok": True}
 
-@geo_bp.get("/api/geo/pings/{booking_number}")
+@geo_bp.get("/geo/pings/{booking_number}")
 async def geo_get_pings(booking_number: str):
     geo_pings = get_collection("geo_pings")
     cursor = geo_pings.find(

@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-10 (Fix Tracking Link 404s on /track/ and /g/)
+
+### Fixed
+- **OSINT Generate Tracking Link (`/track/{session_id}`, `dashboard/main.py`, `dashboard/services/osint_service.py`, `dashboard/index.html`, `dashboard/sl-osint.js`):** Replaced the 3 dead legacy Wix lure templates (`/court-notice`, `/client-portal`, `/verify-checkin`, all returning 404) with live `HTTP 200` Shamrock pages (`https://www.shamrockbailbonds.biz/portal-defendant`, `https://paperwork.shamrockbailbonds.biz/`, and `https://www.shamrockbailbonds.biz/portal-landing`). Added `normalize_trape_lure_url` in both session creation and `/track/{session_id}` redirect so previously generated & texted tracking links also remap cleanly to live 200 OK pages instead of 404.
+- **Geo-tracking public links (`dashboard/routers/geo.py`):** Moved `GET /g/{token}` and `POST /g/{token}/ping` onto root `geo_public_bp` (previously double-mounted under `/api/g/{token}` causing 404 on `/g/{token}`), fixed `await JSONResponse(html)` crash to `HTMLResponse`, replaced Flask `request.remote_addr` with `request.client.host`, and fixed double-prefixed `/api/api/geo/pings/{booking_number}` to `/api/geo/pings/{booking_number}`.
+
+### Tests
+- `tests/test_tracking_links.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-10 (Complete FastAPI Migration of All ElevenLabs Voice Tools)
 
 ### Added

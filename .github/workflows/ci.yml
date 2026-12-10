@@ -260,6 +260,7 @@ jobs:
             tests/test_shannon_voice_paperwork.py \
             tests/test_shannon_voice_lookup.py \
             tests/test_shannon_voice_tools_migration.py \
+            tests/test_tracking_links.py \
             tests/test_shannon_id_direct.py \
             tests/test_surety_agent_paperwork_e2e.py \
             tests/test_wix_imessage_send.py \
