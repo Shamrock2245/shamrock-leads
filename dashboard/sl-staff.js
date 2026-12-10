@@ -191,8 +191,17 @@
     }
   }
 
+  function setLeadStatus(text, tone) {
+    const st = document.getElementById('staffLeadAlertStatus');
+    if (!st) return;
+    st.textContent = text || '';
+    st.style.color =
+      tone === 'ok' ? '#34d399' : tone === 'error' ? '#f87171' : 'var(--muted, #94a3b8)';
+  }
+
   async function loadLeadAlertPhones() {
     const el = document.getElementById('staffLeadAlertPhones');
+    setLeadStatus('Reloading…', 'info');
     try {
       const r = await fetch(`${API}/api/notifications/staff-alert-phones`, {
         credentials: 'same-origin',
@@ -201,14 +210,19 @@
       const data = await r.json();
       Staff.leadAlertPhones = data.phones || [];
       if (el) el.value = Staff.leadAlertPhones.join('\n');
+      setLeadStatus(`Loaded ${Staff.leadAlertPhones.length} active numbers`, 'info');
     } catch (e) {
       if (el) el.placeholder = `Could not load lead alert phones: ${e.message}`;
+      setLeadStatus(`Load failed: ${e.message}`, 'error');
     }
   }
 
   async function saveLeadAlertPhones() {
     const el = document.getElementById('staffLeadAlertPhones');
+    const btn = document.getElementById('btnSaveLeadAlertPhones');
     const raw = (el?.value || '').split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    if (btn) btn.disabled = true;
+    setLeadStatus('Saving…', 'info');
     try {
       const r = await fetch(`${API}/api/notifications/staff-alert-phones`, {
         method: 'POST',
@@ -220,13 +234,26 @@
       if (!r.ok || data.success === false) throw new Error(data.error || `HTTP ${r.status}`);
       Staff.leadAlertPhones = data.phones || raw;
       if (el) el.value = Staff.leadAlertPhones.join('\n');
-      toast(`Saved ${Staff.leadAlertPhones.length} staff lead-alert numbers`, 'ok');
+      const msg = `Saved ${Staff.leadAlertPhones.length} staff lead-alert numbers`;
+      setLeadStatus(`✅ ${msg}`, 'ok');
+      toast(msg, 'ok');
     } catch (e) {
-      toast(e.message || 'Save failed', 'error');
+      const msg = e.message || 'Save failed';
+      setLeadStatus(`❌ ${msg}`, 'error');
+      toast(msg, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
   async function testLeadAlert() {
+    const btn = document.getElementById('btnTestLeadAlert');
+    const origLabel = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+    }
+    setLeadStatus('Sending test alert to staff phones…', 'info');
     try {
       const r = await fetch(`${API}/api/notifications/staff-alert-test`, {
         method: 'POST',
@@ -239,14 +266,28 @@
         const errMsg =
           data.error ||
           (data.errors && data.errors.length ? data.errors[0].error : null) ||
-          'Test lead alert failed';
+          `HTTP ${r.status}`;
         throw new Error(errMsg);
       }
       const sent = data.sent ?? 0;
       const total = data.total ?? Staff.leadAlertPhones.length;
-      toast(`Test lead alert sent to ${sent}/${total} staff phones`, 'ok');
+      const via = data.channels
+        ? Object.entries(data.channels)
+            .map(([tail, ch]) => `${tail}: ${ch}`)
+            .join(', ')
+        : '';
+      const msg = `Test lead alert sent to ${sent}/${total} phones${via ? ` (${via})` : ''}`;
+      setLeadStatus(`✅ ${msg}`, 'ok');
+      toast(msg, 'ok');
     } catch (e) {
-      toast(e.message || 'Test lead alert failed', 'error');
+      const msg = e.message || 'Test lead alert failed';
+      setLeadStatus(`❌ ${msg}`, 'error');
+      toast(msg, 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origLabel || 'Send Test Lead Alert';
+      }
     }
   }
 

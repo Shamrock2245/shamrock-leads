@@ -3939,7 +3939,7 @@
 <!-- Core path first (Lead Explorer + county catch-up). Heavy CDNs deferred. -->
 <script src="/sl-core.js?v=14"></script>
 <script src="/sl-rbac.js?v=2"></script>
-<script src="/sl-staff.js?v=1"></script>
+<script src="/sl-staff.js?v=2"></script>
 <script src="/sl-rearrest.js?v=6"></script>
 <script src="/sl-data.js?v=10"></script>
 <script src="/sl-features.js?v=24"></script>
@@ -4926,10 +4926,11 @@
         callback/transfer request, DocuSeal signature, or payment from any referral source. One number per line.
       </p>
       <textarea id="staffLeadAlertPhones" rows="5" style="width:100%;background:var(--surface,#0f172a);border:1px solid var(--border,#334155);border-radius:8px;color:var(--text,#e2e8f0);padding:12px;font-family:ui-monospace,monospace;font-size:1rem" placeholder="+12397849365&#10;+12393197008&#10;+12399550178"></textarea>
-      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
-        <button type="button" class="alpr-btn alpr-btn-primary" style="min-height:44px" onclick="SLStaff.saveLeadAlertPhones()">Save Lead Phones</button>
-        <button type="button" class="alpr-btn" style="min-height:44px" onclick="SLStaff.testLeadAlert()">Send Test Lead Alert</button>
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;align-items:center">
+        <button type="button" id="btnSaveLeadAlertPhones" class="alpr-btn alpr-btn-primary" style="min-height:44px" onclick="SLStaff.saveLeadAlertPhones()">Save Lead Phones</button>
+        <button type="button" id="btnTestLeadAlert" class="alpr-btn" style="min-height:44px" onclick="SLStaff.testLeadAlert()">Send Test Lead Alert</button>
         <button type="button" class="alpr-btn" style="min-height:44px" onclick="SLStaff.loadLeadAlertPhones()">↻ Reload</button>
+        <span id="staffLeadAlertStatus" style="font-size:0.85rem;color:var(--muted)" aria-live="polite"></span>
       </div>
     </div>
   </div>
@@ -7079,7 +7080,7 @@
 <script defer src="/sl-social.js?v=2"></script>
 <script defer src="/sl-enrichment.js?v=1"></script>
 <script defer src="/sl-tasks.js?v=3"></script>
-<script defer src="/sl-osint.js?v=17"></script>
+<script defer src="/sl-osint.js?v=18"></script>
 <script defer src="/sl-palantir.js?v=6"></script>
 <script defer src="/sl-alpr.js?v=3"></script>
 <script defer src="/sl-paperwork.js?v=6"></script>
