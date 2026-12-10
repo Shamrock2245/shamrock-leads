@@ -1,6 +1,6 @@
 # ShamrockLeads — True Status
 
-> **Last verified:** 2026-12-07
+> **Last verified:** 2026-12-10
 > **VPS:** Hetzner **CCX33** (8 dedicated vCPU / 32 GB RAM) as of 2026-08-13 — compose ceilings raised (`docs/runbooks/vps-ccx33-resize.md`). Root disk was **not** grown with the type change (still ~38 GB); grow to 160–240 GB in the Cloud Console.
 > **Repo:** `Shamrock2245/shamrock-leads` · branch `main`  
 > **Product URL:** `https://leads.shamrockbailbonds.biz`  
@@ -15,6 +15,12 @@
 > **All hosts:** [`docs/SUBDOMAINS.md`](./docs/SUBDOMAINS.md) · `config/subdomains.py` · `python scripts/check_subdomains.py --live`
 
 ---
+
+## Unified Staff Lead Alerts & ElevenLabs Voice Hardening (2026-12-09)
+
+- **Unified staff lead & action alerts (`dashboard/services/staff_lead_alerts.py`, `dashboard/services/intake_fanout.py`, `dashboard/routers/notifications.py`):** Immediate BlueBubbles alerts (with automatic Twilio SMS fallback exclusively for internal staff numbers if BlueBubbles is offline) now fire to `+12397849365`, `+12393197008`, and `+12399550178` by default (editable via Mongo `system_config` `staff_lead_alert_phones` or `STAFF_LEAD_ALERT_PHONES`, God-Admin routes `/api/notifications/staff-alert-phones` and `/api/notifications/staff-alert-test`, always blocking `+17272952245`). Added `"staff_sms"` to `intake_fanout.py` (`TARGETS = ("sheets", "slack", "staff_sms")`) and wired PIN Portal deferred/self-serve/handoff/kiosk/ID uploads (`pin_portal.py`), voice ID uploads (`shannon_id.py`), DocuSeal signed packets (`docuseal_completion.py`), approved payments (`webhooks.py`), and Website Contact Form inquiries (`wix_contact`). Tests: `tests/test_staff_lead_alerts.py`, `tests/test_intake_fanout.py`, `tests/test_workflow_endpoints.py` (all on CI).
+- **ElevenLabs voice hardening & direct FastAPI tools (`dashboard/routers/shannon_voice_lookup.py`, `dashboard/routers/shannon_id.py`, `scripts/upgrade_elevenlabs_agents.py`):** Upgraded live `Brendan`, `Sofia`, and `Eric` agents to `ulaw_8000` / `scribe_realtime` / `turn_v3` / `45s` silence timeout, fixed Sofia's broken workflow edges and English-contaminated prompts, added Unicode accent folding (`Gómez`, `Sánchez`) + Hispanic double-surname fallback + `intake_queue`/`paperwork_packets` awareness in `/inmate-status`, bounded `request-id-photo` BlueBubbles send to `8s`, and switched `calculate_premium`, `notify_bondsman`, `schedule_callback`, and `create_intake` live to Hetzner FastAPI (`<150ms`). Also added `/api/paperwork/shannon/post-call`.
+- **Ecosystem sync (2026-12-09):** `playwright>=1.65.3` merged (#359), Orange `CourtLocation` merged (#357), GAS redeployed to **`@518` (`V518`)** leads / **`@519`** school on the same stable `/exec` URLs, and Wix Studio published at **`uiVersion` 739**.
 
 ## Orange court location (2026-12-08)
 

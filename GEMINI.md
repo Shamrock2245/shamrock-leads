@@ -2,7 +2,7 @@
 
 > This file configures AI coding assistants (Gemini, Antigravity, Manus, etc.).
 > **Read `BRAND.md` first.** It defines who we are and what we're building.
-> **Last Updated:** 2026-12-07  
+> **Last Updated:** 2026-12-10  
 > **Authoritative status:** [`STATUS.md`](./STATUS.md) · Agent handbook: [`AGENTS.md`](./AGENTS.md)
 
 ---
@@ -126,7 +126,8 @@ Active → Monitoring → Alert → Exonerated / Forfeited / Surrendered → Rei
 - **Verbatim Charge Integrity**: NEVER abbreviate, paraphrase, or "clean up" charge text from county/sheriff/clerk sources.
 - **CI Changelog & Tenancy Gates**: Any edit under `dashboard/` or `scrapers/` requires a `CHANGELOG.md` entry (`tests/test_pr_changelog.py`). Never edit `dashboard/tenancy/constants.py` (`128` app / `13` global) unless intentionally updating tenancy constants + `tests/test_tenant_scope.py`.
 - **`paperwork.shamrockbailbonds.biz` & Attribution**: Served by `dashboard/routers/pin_portal.py` (BlueBubbles-only PIN OTP, never Twilio). Captures `sl_portal_attribution` and stores sanitized non-PII `landing` on `portal_pins` and `intake_queue` alongside `/api/webhooks/wix-intake`.
-- **Direct Shannon Voice ID Endpoints**: `dashboard/routers/shannon_id.py` handles `request-id-photo` and `id-status` directly on FastAPI (`ELEVENLABS_TOOL_SECRET`), avoiding GAS cold starts.
+- **Direct Shannon Voice FastAPI Endpoints**: `dashboard/routers/shannon_id.py` and `dashboard/routers/shannon_voice_lookup.py` handle `request-id-photo` (8s bounded BB wait), `id-status`, `inmate-status` (accent-folded + existing intake/packet aware), `calculate-premium`, `notify-bondsman`, `schedule-callback`, `create-intake`, and `post-call` directly on FastAPI (`ELEVENLABS_TOOL_SECRET`), eliminating GAS cold-start timeouts.
+- **Unified Staff Lead Alerts**: `dashboard/services/staff_lead_alerts.py` + `intake_fanout.py` (`staff_sms`) alert `+12397849365`, `+12393197008`, and `+12399550178` (BlueBubbles primary, Twilio SMS fallback for internal staff only) across all referral sources (Wix wizards, Wix Contact Form, PIN Portal, Telegram, ElevenLabs voice, ID uploads, DocuSeal completions, payments).
 - **Federal Bond Risk & Mac Jail Relay**: `FEDERAL_BOND_RISK_ALERTS` stays off by default (`dashboard/services/federal_bond_risk.py`). Manatee and Sarasota route through `shamrock-leads-jail-relay` and remain `fail_closed`; `Shamrock2245/swfl-arrest-scrapers` is archived on GitHub.
 
 ---
