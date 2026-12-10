@@ -11,6 +11,7 @@
   const Staff = {
     agents: [],
     phones: [],
+    leadAlertPhones: [],
   };
 
   function toast(msg, type) {
@@ -33,7 +34,7 @@
       if (el) el.innerHTML = '<div class="alpr-error" style="padding:24px">God-Admin access required.</div>';
       return;
     }
-    await Promise.all([loadAgents(), loadForfeiturePhones()]);
+    await Promise.all([loadAgents(), loadForfeiturePhones(), loadLeadAlertPhones()]);
   }
 
   async function loadAgents() {
@@ -190,6 +191,65 @@
     }
   }
 
+  async function loadLeadAlertPhones() {
+    const el = document.getElementById('staffLeadAlertPhones');
+    try {
+      const r = await fetch(`${API}/api/notifications/staff-alert-phones`, {
+        credentials: 'same-origin',
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      Staff.leadAlertPhones = data.phones || [];
+      if (el) el.value = Staff.leadAlertPhones.join('\n');
+    } catch (e) {
+      if (el) el.placeholder = `Could not load lead alert phones: ${e.message}`;
+    }
+  }
+
+  async function saveLeadAlertPhones() {
+    const el = document.getElementById('staffLeadAlertPhones');
+    const raw = (el?.value || '').split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    try {
+      const r = await fetch(`${API}/api/notifications/staff-alert-phones`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phones: raw }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.success === false) throw new Error(data.error || `HTTP ${r.status}`);
+      Staff.leadAlertPhones = data.phones || raw;
+      if (el) el.value = Staff.leadAlertPhones.join('\n');
+      toast(`Saved ${Staff.leadAlertPhones.length} staff lead-alert numbers`, 'ok');
+    } catch (e) {
+      toast(e.message || 'Save failed', 'error');
+    }
+  }
+
+  async function testLeadAlert() {
+    try {
+      const r = await fetch(`${API}/api/notifications/staff-alert-test`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.success === false) {
+        const errMsg =
+          data.error ||
+          (data.errors && data.errors.length ? data.errors[0].error : null) ||
+          'Test lead alert failed';
+        throw new Error(errMsg);
+      }
+      const sent = data.sent ?? 0;
+      const total = data.total ?? Staff.leadAlertPhones.length;
+      toast(`Test lead alert sent to ${sent}/${total} staff phones`, 'ok');
+    } catch (e) {
+      toast(e.message || 'Test lead alert failed', 'error');
+    }
+  }
+
   window.SLStaff = {
     init,
     loadAgents,
@@ -198,5 +258,8 @@
     loadForfeiturePhones,
     saveForfeiturePhones,
     testForfeiture,
+    loadLeadAlertPhones,
+    saveLeadAlertPhones,
+    testLeadAlert,
   };
 })();

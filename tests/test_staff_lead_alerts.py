@@ -215,3 +215,21 @@ def test_fast_shannon_calculate_premium_and_notify_bondsman(monkeypatch):
     assert len(scheduled_events) == 1
     assert "Yudier Gomez Blanco" in scheduled_events[0][1]
     assert "(786) 555-0199" in scheduled_events[0][1]
+
+
+def test_crm_staff_tab_wires_lead_alert_phones_settings_card():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    html_src = (root / "dashboard" / "index.html").read_text(encoding="utf-8")
+    js_src = (root / "dashboard" / "sl-staff.js").read_text(encoding="utf-8")
+
+    assert 'id="staffLeadAlertPhones"' in html_src
+    assert "SLStaff.saveLeadAlertPhones()" in html_src
+    assert "SLStaff.testLeadAlert()" in html_src
+    assert "SLStaff.loadLeadAlertPhones()" in html_src
+    assert "/api/notifications/staff-alert-phones" in js_src
+    assert "/api/notifications/staff-alert-test" in js_src
+    assert "loadLeadAlertPhones" in js_src
+    assert "saveLeadAlertPhones" in js_src
+    assert "testLeadAlert" in js_src
