@@ -251,6 +251,28 @@
       <div class="cmd-state-chip cmd-state-chip-skeleton"><span class="spinner-sm" aria-hidden="true"></span></div>
     </div>
 
+    <!-- ═══ LIVE INBOUND TRIAGE QUEUE (ALL REFERRAL SOURCES) ═══ -->
+    <div class="ra-panel" id="inboundTriagePanel" style="margin-bottom:20px;border-color:rgba(16,185,129,0.35)">
+      <div class="ra-header" style="background:rgba(16,185,129,0.08)">
+        <div class="ra-header-left">
+          <span class="ra-header-icon">⚡</span>
+          <span class="ra-header-title">Live Inbound Triage</span>
+          <span class="ra-header-sub">Website · PIN Portal · Voice AI · Telegram</span>
+          <span class="ra-badge" id="inboundTriageCount" style="background:#10b981">0</span>
+        </div>
+        <div class="ra-header-right" style="display:flex;align-items:center;gap:6px">
+          <button type="button" id="triageFilterAll" onclick="SLTriage.setFilter('all')" style="background:rgba(255,255,255,0.08);border:1px solid rgba(148,163,184,0.25);color:#e2e8f0;font-size:11px;font-weight:700;padding:4px 9px;border-radius:6px;cursor:pointer">All</button>
+          <button type="button" id="triageFilterUnclaimed" onclick="SLTriage.setFilter('unclaimed')" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:#fca5a5;font-size:11px;font-weight:700;padding:4px 9px;border-radius:6px;cursor:pointer;opacity:0.6">Unclaimed</button>
+          <button type="button" class="ra-refresh-btn" onclick="SLTriage.load()" title="Refresh inbound triage">↻</button>
+        </div>
+      </div>
+      <div class="ra-body" id="inboundTriageBody">
+        <div class="ra-empty">
+          <span class="spinner-sm" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+
     <!-- ═══ BOOK WATCH / RE-ARREST REVIEW ═══ -->
     <div class="ra-panel" id="rearrestAlertPanel">
       <div class="ra-header">
@@ -2348,6 +2370,15 @@
           </div>
         </div>
       </div>
+      <div style="margin-bottom:16px">
+        <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px" id="attrChannelHeading">💰 Closed-Loop Revenue by Referral Channel (Website · Portal · Voice AI · Telegram)</div>
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="attrChannelHeading" style="max-height:260px;overflow:auto">
+          <table>
+            <thead><tr><th scope="col">Referral Channel</th><th scope="col">Intakes</th><th scope="col">Matched</th><th scope="col">Written Bonds</th><th scope="col">Conv %</th><th scope="col">Collected Revenue</th></tr></thead>
+            <tbody id="attrChannelBody"></tbody>
+          </table>
+        </div>
+      </div>
       <div style="border-top:1px solid var(--border);padding-top:12px">
         <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px">🛡️ Client Portal &amp; Embed Error Health (7d · Zero PII)</div>
         <div id="clientErrorSummary"><span class="spinner-sm" aria-hidden="true"></span></div>
@@ -3954,6 +3985,7 @@
 <script src="/sl-rbac.js?v=2"></script>
 <script src="/sl-staff.js?v=2"></script>
 <script defer src="/sl-ecosystem-health.js"></script>
+<script defer src="/sl-triage.js"></script>
 <script src="/sl-rearrest.js?v=6"></script>
 <script src="/sl-data.js?v=10"></script>
 <script src="/sl-features.js?v=24"></script>

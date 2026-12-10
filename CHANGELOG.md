@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-10 (Batch 2: Live Inbound Triage, Referral Revenue ROI & Zero-PII County Pulse API)
+
+### Added
+- **Unified Live Inbound Triage Queue (`dashboard/routers/inbound_triage.py`, `dashboard/sl-triage.js`, `dashboard/index.html`):** Added Command Center panel surfacing active inbound leads across all referral sources (Website Wizard, Contact Form, PIN Portal, Voice AI, Telegram, Walk-In) with live SLA timers, 1-click Claim/Release (`POST /api/triage/{id}/claim`), and 1-click BlueBubbles Paperwork Portal link dispatch (`POST /api/triage/{id}/send-portal-link`). Zero new MongoDB collections.
+- **Closed-Loop Revenue by Referral Channel (`dashboard/services/attribution_analytics.py`, `dashboard/sl-analytics.js`, `dashboard/index.html`):** Added `by_referral_source` to `GET /api/analytics/attribution-roi` and rendered the Referral Channel Revenue table in Analytics so written bonds, conversion %, and collected premium are tracked per intake channel alongside UTM campaigns and landing counties.
+- **Zero-PII Public Live County Pulse API (`dashboard/routers/public_county_pulse.py`, `dashboard/auth/pin_middleware.py`):** Added 5-minute cached public aggregate endpoints `GET /api/public/county-pulse` and `GET /api/public/county-pulse/{county}` (CORS-enabled for `www.shamrockbailbonds.biz`, strictly zero PII) returning 24h/7d booking counts, rounded median/percentile bond ranges, and verified FL jail/courthouse/First Appearance schedules.
+
+### Tests
+- `tests/test_batch2_triage_attribution_pulse.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-10 (Batch 1: Auto JS/CSS Cache-Busting & Top-Bar Ecosystem Health Strip)
 
 ### Added

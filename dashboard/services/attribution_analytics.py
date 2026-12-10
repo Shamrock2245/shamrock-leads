@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from core.booking_identity import redacting_csv_writer
 
 _ET_TZ = ZoneInfo("America/New_York")
-_PAID_STATUSES = frozenset({"completed", "paid", "success"})
+_PAID_STATUSES = frozenset({"completed", "paid", "success", "succeeded", "approved", "settled"})
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _CLICK_ID_KEYS = ("gclid", "wbraid", "gbraid", "fbclid", "msclkid")
 _EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
@@ -255,6 +255,24 @@ async def get_attribution_roi(db, days: int = 30) -> Dict[str, Any]:
     campaign_map: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     county_map: Dict[str, Dict[str, Any]] = {}
     referrer_map: Dict[str, Dict[str, Any]] = {}
+    channel_map: Dict[str, Dict[str, Any]] = {}
+
+    _CHANNEL_LABELS: Dict[str, str] = {
+        "wix_webhook": "Website Wizard",
+        "wix_portal": "Website Portal",
+        "wix_contact": "Website Contact Form",
+        "pin_portal": "Paperwork PIN Portal",
+        "shannon_voice": "Voice AI (Brendan/Sofía)",
+        "shannon": "Voice AI (Brendan/Sofía)",
+        "elevenlabs_voice": "Voice AI (Brendan/Sofía)",
+        "telegram": "Telegram Bot",
+        "telegram_miniapp": "Telegram Mini-App",
+        "telegram_mini_app": "Telegram Mini-App",
+        "kiosk": "Lobby Kiosk",
+        "walk_in": "Walk-In",
+        "phone_call": "Phone Intake",
+        "manual_entry": "Manual CRM",
+    }
 
     attributed_intakes = 0
     click_id_intakes = 0
@@ -381,6 +399,28 @@ async def get_attribution_roi(db, days: int = 30) -> Dict[str, Any]:
                 rr["written_bonds"] += 1
                 rr["total_premium"] += prem
 
+        raw_ch = str(intake.get("source") or "direct").strip().lower()
+        ch_label = _CHANNEL_LABELS.get(raw_ch, raw_ch.replace("_", " ").title() if raw_ch else "Direct")
+        if ch_label not in channel_map:
+            channel_map[ch_label] = {
+                "channel": ch_label,
+                "source_key": raw_ch or "direct",
+                "intakes": 0,
+                "matched": 0,
+                "written_bonds": 0,
+                "total_bond_value": 0.0,
+                "total_premium": 0.0,
+                "total_collected": 0.0,
+            }
+        ch_row = channel_map[ch_label]
+        ch_row["intakes"] += 1
+        ch_row["matched"] += 1 if matched_bk else 0
+        if linked_bond:
+            ch_row["written_bonds"] += 1
+            ch_row["total_bond_value"] += bond_amt
+            ch_row["total_premium"] += prem
+            ch_row["total_collected"] += collected
+
     # Include click-conversion readiness counts from bonds in window
     google_clicks = 0
     meta_clicks = 0
@@ -426,6 +466,7 @@ async def get_attribution_roi(db, days: int = 30) -> Dict[str, Any]:
         "by_campaign": _finalize(list(campaign_map.values())),
         "by_county": _finalize(list(county_map.values())),
         "by_referrer": _finalize(list(referrer_map.values())),
+        "by_referral_source": _finalize(list(channel_map.values())),
     }
 
 

@@ -100,6 +100,7 @@ OPEN_PREFIXES = (
     "/api/imessage/wix/",
     "/api/paperwork/shannon/",
     "/paperwork/shannon/",
+    "/api/public/county-pulse",  # Strictly zero-PII aggregate county stats for www.shamrockbailbonds.biz
     # /api/lee-county/ is NOT open (removed 2026-10-28): every Lee County HQ
     # route, including the calculator, needs a staff session or machine key.
 )

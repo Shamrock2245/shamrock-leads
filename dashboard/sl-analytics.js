@@ -513,6 +513,25 @@
         `).join('');
       }
     }
+
+    const chBody = document.getElementById('attrChannelBody');
+    if (chBody) {
+      const rows = res.by_referral_source || [];
+      if (!rows.length) {
+        chBody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:16px">No referral channel intakes in this range yet</td></tr>';
+      } else {
+        chBody.innerHTML = rows.slice(0, 15).map(r => `
+          <tr>
+            <th scope="row"><strong>${esc(r.channel || r.source_key || 'Direct')}</strong></th>
+            <td>${fmtNum(r.intakes)}</td>
+            <td>${fmtNum(r.matched)}</td>
+            <td>${fmtNum(r.written_bonds)}</td>
+            <td>${r.conversion_rate ?? 0}%</td>
+            <td>${fmtMoney(r.total_collected || r.total_premium || 0)}</td>
+          </tr>
+        `).join('');
+      }
+    }
   }
 
   function renderClientErrors(res) {
