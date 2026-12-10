@@ -21,6 +21,8 @@ def test_restricted_prefixes_blocked():
     assert path_blocked_for_sub_agent("/api/osint/search") is True
     assert path_blocked_for_sub_agent("/api/accounting/summary") is True
     assert path_blocked_for_sub_agent("/api/discharge-monitor/scan") is True
+    assert path_blocked_for_sub_agent("/api/ops/outbox/replay") is True
+    assert path_blocked_for_sub_agent("/api/triage/queue") is True
 
 
 def test_checkin_evidence_blocked_for_sub_agent():

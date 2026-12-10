@@ -235,7 +235,7 @@ def test_frontend_sightings_and_sweep_controls():
     assert 'id="osintSightingsMap"' in html
     assert 'id="osintSightSource"' in html
     assert "whatsmyname" in html
-    assert "sl-osint.js?v=17" in html
+    assert "sl-osint.js?v=18" in html
     assert "function _plotCoords" in js
     assert "pt.plotted === false" in js
     assert "rawLat === null" in js

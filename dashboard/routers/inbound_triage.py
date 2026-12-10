@@ -74,13 +74,52 @@ def _phone_digits(raw: Any) -> str:
     return digits[-10:] if len(digits) >= 10 else digits
 
 
-def _actor_label(request: Request) -> str:
-    state = getattr(request, "state", None)
-    for attr in ("staff_email", "user_email", "staff_name", "actor"):
-        val = getattr(state, attr, None) if state is not None else None
-        if val and str(val).strip():
-            return str(val).strip()[:64]
+def _desk_session(request: Request) -> dict[str, Any] | None:
+    """Staff/admin session. Machine-key-only and sub-agent/recovery are refused."""
+    from dashboard.auth.pin_middleware import get_session_from_request
+
+    sess = get_session_from_request(request)
+    if not isinstance(sess, dict) or not sess.get("auth"):
+        return None
+    if str(sess.get("role") or "") in ("sub_agent", "recovery"):
+        return None
+    return sess
+
+
+def _actor_label(request: Request, sess: dict[str, Any] | None = None) -> str:
+    session = sess if isinstance(sess, dict) else _desk_session(request) or {}
+    for key in ("email", "agent_name"):
+        val = str(session.get(key) or "").strip()
+        if val:
+            return val[:64]
     return "Staff"
+
+
+def _session_required():
+    return JSONResponse({"success": False, "error": "staff_session_required"}, status_code=401)
+
+
+# Claims written before the session-email actor existed. The old label fell
+# through to the literal "Staff" because request.state had no staff_email.
+_LEGACY_CLAIMANTS = ("Staff", "staff")
+
+
+def _claim_match(intake_id: str, actor: str) -> dict[str, Any]:
+    """Compare-and-set: free, ours, or a legacy placeholder. Not someone else's."""
+    return {
+        "intake_id": intake_id,
+        "$or": [
+            {"claimed_by": {"$in": [None, "", actor, *_LEGACY_CLAIMANTS]}},
+            {"claimed_by": {"$exists": False}},
+        ],
+    }
+
+
+def _unclaim_match(intake_id: str, actor: str, *, admin_release: bool) -> dict[str, Any]:
+    """Owner or legacy placeholder. God-Admin may release any live claim."""
+    if admin_release:
+        return {"intake_id": intake_id, "claimed_by": {"$nin": [None, ""]}}
+    return {"intake_id": intake_id, "claimed_by": {"$in": [actor, *_LEGACY_CLAIMANTS]}}
 
 
 def _source_label(raw: Any) -> str:
@@ -121,10 +160,13 @@ def _build_portal_handoff_url(doc: dict[str, Any]) -> str:
 
 @inbound_triage_bp.get("/queue")
 async def get_triage_queue(
+    request: Request,
     limit: int = Query(default=25, ge=1, le=60),
     include_claimed: bool = Query(default=True),
 ):
     """Return active inbound leads across all referral sources sorted newest first."""
+    if _desk_session(request) is None:
+        return _session_required()
     col = get_collection("intake_queue")
     query: dict[str, Any] = {"status": {"$nin": list(_CLOSED_STATUSES)}}
     if not include_claimed:
@@ -230,19 +272,43 @@ async def claim_triage_item(intake_id: str, request: Request):
     except Exception:
         body = {}
 
+    sess = _desk_session(request)
+    if sess is None:
+        return _session_required()
     action = str(body.get("action") or "claim").strip().lower()
-    actor = str(body.get("actor") or "").strip()[:64] or _actor_label(request)
+    if action not in ("claim", "unclaim"):
+        return JSONResponse({"success": False, "error": "invalid_action"}, status_code=400)
+    # Actor comes from the session. A body actor cannot spoof the audit trail.
+    actor = _actor_label(request, sess)
     now_iso = _now().isoformat()
 
+    from dashboard.auth.pin_middleware import session_is_god_admin
+
+    admin_release = action == "unclaim" and session_is_god_admin(request)
     col = get_collection("intake_queue")
     if action == "unclaim":
         upd = {"claimed_by": "", "claimed_at": "", "triage_status": "unclaimed", "updated_at": now_iso}
+        match = _unclaim_match(intake_id, actor, admin_release=admin_release)
     else:
         upd = {"claimed_by": actor, "claimed_at": now_iso, "triage_status": "claimed", "updated_at": now_iso}
+        match = _claim_match(intake_id, actor)
 
-    res = await col.update_one({"intake_id": intake_id}, {"$set": upd})
-    if res.matched_count == 0:
-        return JSONResponse({"success": False, "error": "intake_not_found"}, status_code=404)
+    prior = await col.find_one_and_update(match, {"$set": upd})
+    if not isinstance(prior, dict):
+        existing = await col.find_one({"intake_id": intake_id}, {"_id": 0, "claimed_by": 1})
+        if not isinstance(existing, dict):
+            return JSONResponse({"success": False, "error": "intake_not_found"}, status_code=404)
+        held_by = str(existing.get("claimed_by") or "")
+        if action == "unclaim":
+            return JSONResponse(
+                {"success": False, "error": "not_claimed" if not held_by else "claim_held", "claimed_by": held_by},
+                status_code=409,
+            )
+        return JSONResponse(
+            {"success": False, "error": "already_claimed", "claimed_by": held_by},
+            status_code=409,
+        )
+    previous = str(prior.get("claimed_by") or "")
 
     try:
         await get_collection("audit_events").insert_one(
@@ -252,6 +318,9 @@ async def claim_triage_item(intake_id: str, request: Request):
                     "event_type": f"triage_{action}",
                     "intake_id": intake_id,
                     "actor": actor,
+                    "previous_claimed_by": previous,
+                    "admin_release": admin_release and previous not in ("", actor, *_LEGACY_CLAIMANTS),
+                    "legacy_claim": previous in _LEGACY_CLAIMANTS,
                     "timestamp": now_iso,
                 }
             )
@@ -272,16 +341,32 @@ async def claim_triage_item(intake_id: str, request: Request):
 
 @inbound_triage_bp.post("/{intake_id}/send-portal-link")
 async def send_triage_portal_link(intake_id: str, request: Request):
-    """1-click BlueBubbles text of the Paperwork Portal link to the lead's contact phone."""
-    try:
-        body = await request.json() or {}
-    except Exception:
-        body = {}
+    """1-click BlueBubbles text of the fixed Paperwork Portal link. God-Admin only."""
+    from dashboard.auth.pin_middleware import session_is_god_admin
+
+    sess = _desk_session(request)
+    if sess is None:
+        return _session_required()
+    if not session_is_god_admin(request):
+        return JSONResponse({"success": False, "error": "admin_required"}, status_code=403)
+    # Custom message bodies are ignored. The click approves one fixed template.
 
     col = get_collection("intake_queue")
     doc = await col.find_one({"intake_id": intake_id}, {"_id": 0})
     if not isinstance(doc, dict):
         return JSONResponse({"success": False, "error": "intake_not_found"}, status_code=404)
+
+    sent_at = _parse_dt(doc.get("portal_link_sent_at"))
+    if sent_at and (_now() - sent_at).total_seconds() < 15 * 60:
+        return JSONResponse(
+            {
+                "success": True,
+                "sent": False,
+                "already_sent": True,
+                "intake_id": intake_id,
+                "message": "Paperwork Portal link was already texted in the last 15 minutes.",
+            }
+        )
 
     phone = _extract_contact_phone(doc)
     if not phone:
@@ -292,8 +377,7 @@ async def send_triage_portal_link(intake_id: str, request: Request):
 
     portal_url = _build_portal_handoff_url(doc)
     def_name = str(doc.get("defendant_name") or "").strip()
-    custom_msg = str(body.get("message") or "").strip()
-    sms_text = custom_msg or (
+    sms_text = (
         f"☘️ Shamrock Bail Bonds: Start or finish your bond paperwork"
         + (f" for {def_name}" if def_name else "")
         + f" right from your phone here: {portal_url}\n"
@@ -320,7 +404,7 @@ async def send_triage_portal_link(intake_id: str, request: Request):
             status_code=502,
         )
 
-    actor = _actor_label(request)
+    actor = _actor_label(request, sess)
     now_iso = _now().isoformat()
     await col.update_one(
         {"intake_id": intake_id},

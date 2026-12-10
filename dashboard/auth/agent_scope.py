@@ -34,6 +34,8 @@ SUB_AGENT_BLOCKED_API_PREFIXES = (
     "/api/recovery",  # forfeiture case share is staff or the recovery role, never sub-agent
     "/api/checkin/evidence",
     "/api/checkin/enrollment-sla",
+    "/api/ops",  # ecosystem strip + outbox replay (admin handler also required)
+    "/api/triage",  # inbound queue includes names; send is god-admin only
 )
 
 

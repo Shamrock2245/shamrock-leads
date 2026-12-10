@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-10 (Harden today's CRM, voice, and public pulse)
+
+### Fixed
+- **Public county pulse (`dashboard/routers/public_county_pulse.py`):** Florida directory counties only. Queries are `state: FL` and project bond timestamps only. Counts of 1–4 are suppressed; larger counts are floored to a multiple of 5. Bond percentiles publish only at 8+ samples and omit the exact sample size. Unknown counties 404. Database errors return unavailable and are not cached as zeros. Per-IP and process-wide rate limits. CORS stays on the Shamrock origin allowlist.
+- **Ecosystem strip (`GET /api/ops/ecosystem-strip`) and outbox replay (`POST /api/ops/outbox/replay`):** The strip requires a staff session, so a machine key alone cannot read outbox ids. Replay is God-Admin only (a machine key alone is refused). An audit row is written before any send, and a failed audit does not replay. Live in-flight leases, pending rows, and rows that already have `sent_at` are not reset, so a click cannot double-send a delivery another worker has claimed. Dead rows revive only when `include_dead` is explicit.
+- **Staff lead-alert test (`/api/notifications/staff-alert-phones` and `staff-alert-test`):** List, save, and test are God-Admin only. The test ignores any phone in the body, texts only the configured staff list, audits last-4, and refuses a second send inside 45 seconds. Saves reject an empty list, Shannon's 727 line, and more than 8 numbers instead of writing a list that falls through to the defaults.
+- **Inbound triage (`dashboard/routers/inbound_triage.py`):** Queue and claim require a staff session. The actor is the session, not the request body. Claim is compare-and-set. A legacy `Staff` placeholder can be taken or released, and a God-Admin can release any live claim. That release is audited. The portal-link text is God-Admin only, uses one fixed template (custom bodies are ignored), and will not text the same intake again within 15 minutes.
+- **Public endpoint manifest (`docs/runbooks/public-endpoints-security-manifest.md`):** Documents `GET /api/public/county-pulse` as an unauthenticated aggregate route with the small-count, rate-limit, and CORS gates. OSINT contract tests follow the `sl-osint.js?v=18` cache bump already in `dashboard/index.html`.
+- **`/g/{token}` and `/track/{session_id}`:** Geo tokens must match the urlsafe alphabet before they are embedded. The post-capture redirect and Trape lure URLs are HTTPS Shamrock hosts only, so neither path is an open redirect.
+- **Voice paperwork (`email-paperwork`, arrest enrichment):** The voice email tool calls `create_shannon_docuseal_packet(..., skip_bond_binding=True)` and does not email or text unless the packet is `pending_staff_match`. A defendant email that matches the indemnitor is refused. Arrest enrichment attaches a row only when exactly one state-scoped booking or name matches, and does not invent a Lee county, a `$0` bond, or a caller-supplied POA on the unbound packet. Voice texts that contain a non-allowlisted link are not sent.
+
+### Tests
+- Extended `tests/test_batch1_cache_and_ecosystem_health.py`, `tests/test_batch2_triage_attribution_pulse.py`, `tests/test_tracking_links.py`, `tests/test_shannon_voice_tools_migration.py`, `tests/test_staff_lead_alerts.py`, and `tests/test_agent_scope_rbac.py`.
+
 ## [Unreleased] — 2026-12-10 (Batch 2: Live Inbound Triage, Referral Revenue ROI & Zero-PII County Pulse API)
 
 ### Added

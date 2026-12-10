@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -209,7 +210,7 @@ async def _check_outbox_summary() -> dict[str, Any]:
                     "target": str(r.get("target") or ""),
                     "status": str(r.get("status") or ""),
                     "attempts": int(r.get("attempts") or 0),
-                    "last_error": str(r.get("last_error") or "")[:180],
+                    "last_error": _redact_outbox_error(r.get("last_error")),
                     "updated_at": upd_str,
                 }
             )
@@ -256,6 +257,11 @@ async def _check_outbox_summary() -> dict[str, Any]:
 @shannon_health_bp.get("/ops/ecosystem-strip")
 async def ecosystem_health_strip(request: Request):
     """Compact 4-bridge health summary for the Super CRM top bar (15s cached)."""
+    from dashboard.auth.pin_middleware import get_session_from_request
+
+    sess = get_session_from_request(request)
+    if not isinstance(sess, dict) or not sess.get("auth") or str(sess.get("role") or "") in ("sub_agent", "recovery"):
+        return JSONResponse({"success": False, "error": "staff_session_required"}, status_code=401)
     force_refresh = str(request.query_params.get("refresh") or "").strip().lower() in ("1", "true", "yes")
     now_mono = time.monotonic()
     if not force_refresh and _STRIP_CACHE["data"] and (now_mono - _STRIP_CACHE["ts"]) < _STRIP_TTL_SECS:
@@ -294,16 +300,70 @@ async def ecosystem_health_strip(request: Request):
     return JSONResponse(payload)
 
 
+def _redact_outbox_error(raw: Any) -> str:
+    text = str(raw or "")
+    text = re.sub(r"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}", "…", text, flags=re.I)
+    text = re.sub(r"\d{7,}", "…", text)
+    return text[:180]
+
+
+def _not_already_sent() -> dict[str, Any]:
+    return {
+        "$or": [
+            {"sent_at": {"$exists": False}},
+            {"sent_at": None},
+            {"sent_at": ""},
+        ]
+    }
+
+
+def _replay_filter(*, include_dead: bool, now: datetime, intake_id: str = "") -> dict[str, Any]:
+    """Failed / unconfigured rows, expired in-flight leases, and explicit dead rows.
+
+    Live in-flight leases and pending rows stay with the worker that already
+    claimed them so a replay cannot double-send. Rows with sent_at are skipped.
+    """
+    statuses = ["failed", "skipped_unconfigured"]
+    if include_dead:
+        statuses.append("dead")
+    query: dict[str, Any] = {
+        "$and": [
+            _not_already_sent(),
+            {
+                "$or": [
+                    {"status": {"$in": statuses}},
+                    {"status": "in_flight", "next_attempt_at": {"$lte": now}},
+                ]
+            },
+        ]
+    }
+    if intake_id:
+        query["intake_id"] = intake_id
+    return query
+
+
 @shannon_health_bp.post("/ops/outbox/replay")
 async def replay_outbox_deliveries(request: Request):
-    """1-click replay of failed/retrying/dead intake_fanout_outbox deliveries."""
+    """Admin-only replay of failed intake_fanout deliveries. Audited and claim-safe."""
+    from dashboard.auth.pin_middleware import get_session_from_request, session_is_god_admin
+
+    if not session_is_god_admin(request):
+        return JSONResponse({"success": False, "error": "admin_required"}, status_code=403)
+    sess = get_session_from_request(request) or {}
+    actor = str(sess.get("email") or sess.get("agent_name") or "admin")[:80]
+
     try:
         body = await request.json() or {}
     except Exception:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
 
-    intake_id_filter = str(body.get("intake_id") or "").strip()
-    include_dead = bool(body.get("include_dead", False)) or bool(intake_id_filter)
+    intake_id_filter = str(body.get("intake_id") or "").strip()[:80]
+    if intake_id_filter and not re.fullmatch(r"[A-Za-z0-9:_-]{1,80}", intake_id_filter):
+        return JSONResponse({"success": False, "error": "invalid_intake_id"}, status_code=400)
+    # A single-id replay does not revive dead rows unless the caller asks.
+    include_dead = bool(body.get("include_dead", False))
     try:
         limit = max(1, min(int(body.get("limit") or 25), 25))
     except (TypeError, ValueError):
@@ -314,13 +374,7 @@ async def replay_outbox_deliveries(request: Request):
 
     col = get_collection("intake_fanout_outbox")
     now = datetime.now(timezone.utc)
-    allowed_statuses = ["pending", "failed", "skipped_unconfigured", "in_flight"]
-    if include_dead:
-        allowed_statuses.append("dead")
-
-    query: dict[str, Any] = {"status": {"$in": allowed_statuses}}
-    if intake_id_filter:
-        query["intake_id"] = intake_id_filter
+    query = _replay_filter(include_dead=include_dead, now=now, intake_id=intake_id_filter)
 
     rows = await col.find(query, {"_id": 0, "intake_id": 1, "target": 1, "status": 1}).limit(limit * 3).to_list(
         length=limit * 3
@@ -349,10 +403,29 @@ async def replay_outbox_deliveries(request: Request):
             }
         )
 
-    # Reset next_attempt_at (and dead rows if explicitly replaying) so process_intake executes immediately.
+    try:
+        await get_collection("audit_events").insert_one(
+            redact_internal_keys(
+                {
+                    "source": "outbox_replay",
+                    "event_type": "intake_fanout_replay_requested",
+                    "actor": actor,
+                    "intake_ids": distinct_ids,
+                    "include_dead": include_dead,
+                    "timestamp": now.isoformat(),
+                }
+            )
+        )
+    except Exception as exc:
+        logger.warning("[outbox_replay] audit write failed: %s", type(exc).__name__)
+        return JSONResponse({"success": False, "error": "audit_unavailable"}, status_code=503)
+
+    # Only the rows selected above are moved to failed. A live in-flight lease
+    # is not rewritten, so the worker already inside _deliver keeps its claim.
     for iid in distinct_ids:
+        row_filter = _replay_filter(include_dead=include_dead, now=now, intake_id=iid)
         await col.update_many(
-            {"intake_id": iid, "status": {"$in": allowed_statuses}},
+            row_filter,
             {"$set": {"status": "failed", "next_attempt_at": now, "updated_at": now}},
         )
         if include_dead:
@@ -366,8 +439,8 @@ async def replay_outbox_deliveries(request: Request):
     failed_count = 0
     for iid in distinct_ids:
         res = await fo.process_intake(iid)
-        outcomes[iid] = res
-        for st in res.values():
+        outcomes[iid] = {str(k): str(v) for k, v in (res or {}).items()}
+        for st in outcomes[iid].values():
             if st == "sent":
                 sent_count += 1
             elif st in ("failed", "dead", "skipped_unconfigured"):

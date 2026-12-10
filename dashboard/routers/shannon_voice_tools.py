@@ -216,8 +216,34 @@ def _safe_tail(raw: Any) -> str:
     return f"...{d[-4:]}" if len(d) >= 4 else "none"
 
 
+_TEXT_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
+_TEXT_LINK_HOSTS = frozenset({
+    "shamrockbailbonds.biz",
+    "www.shamrockbailbonds.biz",
+    "paperwork.shamrockbailbonds.biz",
+    "leads.shamrockbailbonds.biz",
+    "sign.shamrockbailbonds.biz",
+    "swipesimple.com",
+    "www.swipesimple.com",
+    "www.google.com",
+    "google.com",
+    "maps.google.com",
+})
+
+
 def _maps_url(address: str) -> str:
     return f"https://www.google.com/maps/search/?api=1&query={quote_plus(address)}"
+
+
+def _text_links_approved(text: str) -> bool:
+    """Voice texts may only carry Shamrock, SwipeSimple, or Google Maps links."""
+    from urllib.parse import urlparse
+
+    for raw in _TEXT_URL_RE.findall(text or ""):
+        host = (urlparse(raw).hostname or "").lower()
+        if host not in _TEXT_LINK_HOSTS and not host.endswith(".shamrockbailbonds.biz"):
+            return False
+    return True
 
 
 def _office_ring_numbers() -> list[str]:
@@ -247,6 +273,8 @@ async def _send_bounded_bb_text(phone: str, text: str, timeout_secs: float = 8.0
     clean_text = redact_internal_keys(str(text or "").strip())
     if not clean_text:
         return False, "empty_message"
+    if not _text_links_approved(clean_text):
+        return False, "unapproved_link"
 
     from dashboard.services.bb_client import send_shannon_voice_text
 
@@ -887,6 +915,16 @@ async def shannon_email_paperwork_tool(request: Request):
                 "message": "I need the cosigner's email address before I can generate and send the DocuSeal paperwork packet.",
             }
         )
+    defendant_email = str(params.get("defendant_email") or "").strip().lower()
+    if defendant_email and defendant_email == indemnitor_email.lower():
+        return JSONResponse(
+            {
+                "success": False,
+                "status": "error",
+                "error": "signer_is_defendant",
+                "message": "We never email the signing packet to the defendant's own email. Please give me the cosigner's email address.",
+            }
+        )
 
     packet_id = _voice_case_ref(params)
     # Hydrate any previously saved answers from save-paperwork-answers onto the DocuSeal body!
@@ -916,7 +954,19 @@ async def shannon_email_paperwork_tool(request: Request):
 
     from dashboard.routers.paperwork import create_shannon_docuseal_packet
 
-    payload, status_code = await create_shannon_docuseal_packet(merged)
+    payload, status_code = await create_shannon_docuseal_packet(merged, skip_bond_binding=True)
+    if payload.get("success") and not payload.get("pending_staff_match"):
+        return JSONResponse(
+            {
+                "success": False,
+                "status": "error",
+                "error": "staff_match_required",
+                "message": (
+                    "That packet is not in the pending staff-match state, so I will not email or text it. "
+                    f"A bondsman needs to confirm the match first. Call {OFFICE_PHONE_DISPLAY}."
+                ),
+            }
+        )
     if status_code != 200 or not payload.get("success"):
         err_msg = str(payload.get("message") or payload.get("error") or "Unable to generate paperwork right now.")
         return JSONResponse(

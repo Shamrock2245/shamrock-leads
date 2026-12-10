@@ -112,7 +112,10 @@ def test_ecosystem_health_strip_aggregates_bridges_and_zero_pii(monkeypatch):
         )
     )
 
-    with patch.object(
+    with patch(
+        "dashboard.auth.pin_middleware.get_session_from_request",
+        return_value={"auth": True, "role": "god_admin", "email": "owner@shamrockbailbonds.biz"},
+    ), patch.object(
         sh, "_check_bluebubbles_fast", new=AsyncMock(return_value={"status": "ok", "label": "BlueBubbles", "detail": "tailscale"})
     ), patch.object(
         sh, "_check_docuseal_fast", new=AsyncMock(return_value={"status": "ok", "label": "DocuSeal", "detail": "sign.shamrockbailbonds.biz"})
@@ -159,11 +162,20 @@ def test_replay_outbox_deliveries_replays_failed_and_dead_rows():
         )
     )
     fake_col.update_many = AsyncMock()
+    fake_col.insert_one = AsyncMock()
+
+    denied = asyncio.run(sh.replay_outbox_deliveries(_make_req("POST", "/api/ops/outbox/replay", {"include_dead": True})))
+    assert denied.status_code == 403
 
     with patch("dashboard.deps.get_collection", return_value=fake_col), patch(
         "dashboard.services.intake_fanout.process_intake",
         new=AsyncMock(return_value={"staff_sms": "sent", "slack": "sent"}),
-    ) as mock_proc:
+    ) as mock_proc, patch(
+        "dashboard.auth.pin_middleware.session_is_god_admin", return_value=True
+    ), patch(
+        "dashboard.auth.pin_middleware.get_session_from_request",
+        return_value={"auth": True, "role": "god_admin", "email": "owner@shamrockbailbonds.biz"},
+    ):
         req = _make_req("POST", "/api/ops/outbox/replay", {"include_dead": True, "limit": 10})
         resp = asyncio.run(sh.replay_outbox_deliveries(req))
         data = json.loads(resp.body.decode())
@@ -173,3 +185,8 @@ def test_replay_outbox_deliveries_replays_failed_and_dead_rows():
     assert data["sent_count"] == 2
     assert data["failed_count"] == 0
     mock_proc.assert_awaited_once_with("IN-99")
+    fake_col.insert_one.assert_awaited()
+    query = fake_col.find.call_args.args[0]
+    encoded = json.dumps(query, default=str)
+    assert "pending" not in encoded
+    assert "sent_at" in encoded

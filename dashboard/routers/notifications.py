@@ -20,7 +20,11 @@ Endpoints:
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from datetime import datetime, timezone, timedelta
+import logging
+import time
 import uuid
+
+logger = logging.getLogger(__name__)
 
 from core.booking_identity import redact_internal_keys
 from dashboard.extensions import get_collection
@@ -169,11 +173,32 @@ async def dismiss_notification(notification_id):
     return {"success": result.modified_count > 0}
 
 
+_LEAD_TEST_COOLDOWN_SECS = 45.0
+_LEAD_TEST_LAST: dict[str, float] = {}
+
+
+def _lead_test_claim(actor: str) -> bool:
+    """True when this actor may send another test. Claims the slot immediately."""
+    now = time.monotonic()
+    prev = _LEAD_TEST_LAST.get(actor, 0.0)
+    if now - prev < _LEAD_TEST_COOLDOWN_SECS:
+        return False
+    _LEAD_TEST_LAST[actor] = now
+    return True
+
+
+def reset_lead_test_cooldown() -> None:
+    _LEAD_TEST_LAST.clear()
+
+
 @notifications_bp.get("/notifications/staff-alert-phones")
-async def get_staff_alert_phones():
-    """List current staff lead-alert phone numbers (9365, 7008, 0178 by default)."""
+async def get_staff_alert_phones(request: Request):
+    """List current staff lead-alert phone numbers. God-Admin only."""
+    from dashboard.auth.pin_middleware import session_is_god_admin
     from dashboard.services.staff_lead_alerts import get_staff_lead_alert_phones
 
+    if not session_is_god_admin(request):
+        return JSONResponse({"error": "God-Admin access required"}, status_code=403)
     phones = await get_staff_lead_alert_phones()
     return {"success": True, "phones": phones}
 
@@ -181,29 +206,77 @@ async def get_staff_alert_phones():
 @notifications_bp.post("/notifications/staff-alert-phones")
 async def update_staff_alert_phones(request: Request):
     """Update staff lead-alert phone numbers. God-Admin only."""
-    from dashboard.auth.pin_middleware import session_is_god_admin
+    from dashboard.auth.pin_middleware import get_session_from_request, session_is_god_admin
     from dashboard.services.staff_lead_alerts import set_staff_lead_alert_phones
 
     if not session_is_god_admin(request):
         return JSONResponse({"error": "God-Admin access required"}, status_code=403)
-    data = await request.json() or {}
+    try:
+        data = await request.json() or {}
+    except Exception:
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
+    if not isinstance(data, dict):
+        return JSONResponse({"error": "invalid_json"}, status_code=400)
     phones = data.get("phones")
     if not isinstance(phones, list):
         return JSONResponse({"error": "phones must be a list"}, status_code=400)
-    return await set_staff_lead_alert_phones(phones)
+    result = await set_staff_lead_alert_phones(phones)
+    if not result.get("success"):
+        return JSONResponse(result, status_code=400)
+    sess = get_session_from_request(request) or {}
+    actor = str(sess.get("email") or "admin")[:80]
+    try:
+        await get_collection("audit_events").insert_one(
+            {
+                "source": "staff_lead_alerts",
+                "event_type": "staff_alert_phones_updated",
+                "actor": actor,
+                "phone_count": len(result.get("phones") or []),
+                "phone_last4": [str(p)[-4:] for p in result.get("phones") or []],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+    except Exception as exc:
+        logger.warning("[staff_lead_alerts] phone-list audit failed: %s", type(exc).__name__)
+    return result
 
 
 @notifications_bp.post("/notifications/staff-alert-test")
 async def test_staff_alert(request: Request):
-    """Send a test staff lead alert to configured phones. God-Admin only."""
-    from dashboard.auth.pin_middleware import session_is_god_admin
-    from dashboard.services.staff_lead_alerts import send_staff_lead_alert
+    """Text the configured staff phones only. God-Admin only. Ignores any body phone."""
+    from dashboard.auth.pin_middleware import get_session_from_request, session_is_god_admin
+    from dashboard.services.staff_lead_alerts import get_staff_lead_alert_phones, send_staff_lead_alert
 
     if not session_is_god_admin(request):
         return JSONResponse({"error": "God-Admin access required"}, status_code=403)
+    # Body is intentionally unread. A caller cannot choose the destination.
+    sess = get_session_from_request(request) or {}
+    actor = str(sess.get("email") or sess.get("agent_name") or "admin")[:80]
+    if not _lead_test_claim(actor):
+        return JSONResponse(
+            {"success": False, "error": "test_cooldown", "message": "A test alert was just sent. Wait before trying again."},
+            status_code=429,
+        )
+    phones = await get_staff_lead_alert_phones()
+    if not phones:
+        return JSONResponse({"success": False, "error": "no_staff_alert_phones", "unconfigured": True}, status_code=400)
+    try:
+        await get_collection("audit_events").insert_one(
+            {
+                "source": "staff_lead_alerts",
+                "event_type": "staff_alert_test",
+                "actor": actor,
+                "phone_count": len(phones),
+                "phone_last4": [str(p)[-4:] for p in phones],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+    except Exception:
+        return JSONResponse({"success": False, "error": "audit_unavailable"}, status_code=503)
     msg = (
         "☘️ Shamrock Lead Alerts Test\n"
         "BlueBubbles/SMS staff notifications are active for all referral sources.\n"
         "CRM: https://leads.shamrockbailbonds.biz/#intake"
     )
+    # phones_override is never passed. Destinations are the configured staff list only.
     return await send_staff_lead_alert(msg)

@@ -142,11 +142,26 @@ async def get_staff_lead_alert_phones() -> List[str]:
     return list(DEFAULT_STAFF_LEAD_ALERT_PHONES)
 
 
+_MAX_STAFF_ALERT_PHONES = 8
+
+
 async def set_staff_lead_alert_phones(phones: List[str]) -> Dict[str, Any]:
-    """Persist staff lead-alert phone numbers in MongoDB ``system_config``."""
+    """Persist staff lead-alert phone numbers in MongoDB ``system_config``.
+
+    Shannon's public line and any non-US number are dropped. An empty result
+    is not written, so a bad save cannot fall through to a surprise default send.
+    """
     from dashboard.extensions import get_collection
 
-    normalized = _dedupe_phones(phones or [])
+    raw_items = list(phones or [])
+    if not raw_items:
+        return {"success": False, "error": "phones_required", "phones": []}
+    if len(raw_items) > _MAX_STAFF_ALERT_PHONES:
+        return {"success": False, "error": "too_many_phones", "phones": []}
+    normalized = _dedupe_phones(raw_items)
+    rejected = len(raw_items) - len(normalized)
+    if not normalized:
+        return {"success": False, "error": "no_valid_staff_phones", "phones": [], "rejected": rejected}
     await get_collection("system_config").update_one(
         {"key": SYSTEM_CONFIG_KEY},
         {
@@ -158,7 +173,7 @@ async def set_staff_lead_alert_phones(phones: List[str]) -> Dict[str, Any]:
         },
         upsert=True,
     )
-    return {"success": True, "phones": normalized}
+    return {"success": True, "phones": normalized, "rejected": rejected}
 
 
 def _clean_text(val: Any, max_len: int = 120) -> str:
