@@ -331,18 +331,30 @@ async def robots_txt():
 # SPA fallback. Mounted LAST so API routes take priority.
 
 @app.get("/", include_in_schema=False)
+@app.get("/index.html", include_in_schema=False)
 async def index(request: Request):
     """Serve staff CRM dashboard, or indemnitor portal on paperwork host.
 
     Two PIN access points must stay separate:
       - leads.shamrockbailbonds.biz / :8088 → staff Auto-CRM (index.html)
       - paperwork.shamrockbailbonds.biz → indemnitor OTP portal
+
+    First-party JS/CSS tags are automatically stamped with ``?v=<sha256[:10]>``
+    so Nginx's 24h ``immutable`` static cache never serves stale UI code.
     """
     host = (request.headers.get("host") or request.url.hostname or "").lower().split(":")[0]
     if "paperwork.shamrockbailbonds.biz" in host or host.startswith("paperwork.") or host == "paperwork.localhost":
         from dashboard.routers.pin_portal import get_portal_ui
         return await get_portal_ui(request)
-    return FileResponse(os.path.join(DASHBOARD_DIR, "index.html"))
+    from pathlib import Path
+    from fastapi.responses import HTMLResponse
+    from dashboard.services.asset_stamping import render_stamped_index
+
+    html = render_stamped_index(Path(DASHBOARD_DIR))
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
 
 
 @app.get("/track/{session_id}", include_in_schema=False)

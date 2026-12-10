@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-10 (Batch 1: Auto JS/CSS Cache-Busting & Top-Bar Ecosystem Health Strip)
+
+### Added
+- **Automatic content-hash cache-busting (`dashboard/services/asset_stamping.py`, `dashboard/main.py`):** Every root-relative first-party `.js` and `.css` tag in `dashboard/index.html` is automatically stamped with `?v=<sha256[:10]>` when served at `/` or `/index.html` (with `Cache-Control: no-cache, no-store, must-revalidate` on the HTML shell), eliminating stale-UI browser cache issues across all 62+ dashboard modules under Nginx's 24h `immutable` static policy.
+- **Top-bar Ecosystem Health Strip + 1-Click Outbox Replay (`dashboard/routers/shannon_health.py`, `dashboard/sl-ecosystem-health.js`, `dashboard/index.html`):** Added `GET /api/ops/ecosystem-strip` (15s cached 4-bridge check: BlueBubbles, DocuSeal, Voice AI, and zero-PII `intake_fanout_outbox` counts/items) and `POST /api/ops/outbox/replay` (1-click replay of failed/retrying/dead fan-out deliveries), surfaced as a compact 4-dot header pill and slide-down drawer.
+
+### Tests
+- `tests/test_batch1_cache_and_ecosystem_health.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-10 (Fix Tracking Link 404s on /track/ and /g/)
 
 ### Fixed

@@ -51,6 +51,10 @@
     <h1>ShamrockLeads <small>Multi-State Arrest Intelligence · FL · GA · SC · NC · TN · TX · LA · CT · AL · MS</small></h1>
   </div>
     <div class="header-right" style="display:flex;align-items:center;gap:10px">
+      <button type="button" id="ecosystemHealthPill" onclick="SLEcoHealth.toggle()" title="Live Ecosystem Health & Outbox Replay (BlueBubbles, DocuSeal, Voice AI, Outbox)" style="display:inline-flex;align-items:center;gap:8px;background:rgba(15,23,42,0.75);border:1px solid rgba(16,185,129,0.35);color:#e2e8f0;padding:6px 11px;border-radius:10px;cursor:pointer;font-family:'Space Grotesk',sans-serif;font-size:11px;min-height:34px">
+        <span style="width:7px;height:7px;border-radius:50%;background:#94a3b8"></span>
+        <span>Bridges</span>
+      </button>
       <button class="sl-btn" onclick="SLHelp.toggle()" title="Ecosystem Guide & Help (Press F1)" style="display:inline-flex;align-items:center;gap:6px;background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.4);color:#34d399;font-weight:700;padding:6px 12px;border-radius:10px;cursor:pointer;font-family:'Space Grotesk',sans-serif;font-size:12px">
         📖 Help <span style="font-size:10px;opacity:0.7;background:rgba(0,0,0,0.3);padding:2px 5px;border-radius:4px;font-family:monospace">F1</span>
       </button>
@@ -68,6 +72,15 @@
     </div>
   </div>
 </div><!-- /header -->
+<!-- ═══ ECOSYSTEM HEALTH & OUTBOX REPLAY PANEL ═══ -->
+<div id="ecosystemHealthPanel" style="display:none;position:fixed;top:60px;right:16px;width:410px;max-width:94vw;max-height:560px;overflow-y:auto;background:var(--bg-card,#1e293b);border:1px solid var(--border,#334155);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,0.5);z-index:10001;padding:0">
+  <div style="padding:12px 16px;border-bottom:1px solid var(--border,#334155);display:flex;justify-content:space-between;align-items:center">
+    <span style="font-weight:700;font-size:0.95rem;color:#f8fafc">🩺 Ecosystem Bridges &amp; Outbox</span>
+    <button type="button" onclick="SLEcoHealth.close()" aria-label="Close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:1rem;padding:2px 6px">✕</button>
+  </div>
+  <div id="ecosystemHealthBody" style="padding:14px"></div>
+</div>
+
 <!-- ═══ NOTIFICATION CENTER PANEL ═══ -->
 <div id="notifPanel" style="display:none;position:fixed;top:60px;right:16px;width:380px;max-height:480px;overflow-y:auto;background:var(--bg-card,#1e293b);border:1px solid var(--border,#334155);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,0.4);z-index:10000;padding:0">
   <div style="padding:12px 16px;border-bottom:1px solid var(--border,#334155);display:flex;justify-content:space-between;align-items:center">
@@ -3940,6 +3953,7 @@
 <script src="/sl-core.js?v=14"></script>
 <script src="/sl-rbac.js?v=2"></script>
 <script src="/sl-staff.js?v=2"></script>
+<script defer src="/sl-ecosystem-health.js"></script>
 <script src="/sl-rearrest.js?v=6"></script>
 <script src="/sl-data.js?v=10"></script>
 <script src="/sl-features.js?v=24"></script>
