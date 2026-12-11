@@ -1,6 +1,6 @@
 # ShamrockLeads — True Status
 
-> **Last verified:** 2026-12-10
+> **Last verified:** 2026-12-11
 > **VPS:** Hetzner **CCX33** (8 dedicated vCPU / 32 GB RAM) as of 2026-08-13 — compose ceilings raised (`docs/runbooks/vps-ccx33-resize.md`). Root disk was **not** grown with the type change (still ~38 GB); grow to 160–240 GB in the Cloud Console.
 > **Repo:** `Shamrock2245/shamrock-leads` · branch `main`  
 > **Product URL:** `https://leads.shamrockbailbonds.biz`  
@@ -15,6 +15,10 @@
 > **All hosts:** [`docs/SUBDOMAINS.md`](./docs/SUBDOMAINS.md) · `config/subdomains.py` · `python scripts/check_subdomains.py --live`
 
 ---
+
+## Collier bot User-Agent (2026-12-11)
+
+Collier's arrest report (`https://www2.colliersheriff.org/arrestsearch/Report.aspx`) redirects the timerLoad postback to `errorpage.aspx` unless the User-Agent starts with `Mozilla/5.0`. Collier alone sends `Mozilla/5.0 (compatible; ShamrockLeadsBot/1.0; +https://www.shamrockbailbonds.biz; public arrest records)` over plain verified HTTPS (`verify=True`, no proxy, no stealth, no browser fingerprint). Other scrapers keep `HONEST_USER_AGENT`. Bond still comes only from this person's published bond span (#251): charge-text dollars are not a bond, unknown stays empty, and a published `$0` stays `0`. Custody is copied only from this person's published `lblInCustody` span, with `status_source` `published_lblInCustody`. A missing or blank span stays empty. Health stays `unverified` (matrix `candidate_productive`). No promotion to `verified_public`. Tests: `tests/test_fl_collier_bot_user_agent.py`, `tests/test_fl_collier_plain_custody.py`, `tests/test_fl_collier_bond_published_only.py` (on CI).
 
 ## Unified Staff Lead Alerts & ElevenLabs Voice Hardening (2026-12-09)
 

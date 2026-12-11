@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-11 (Collier FL bot User-Agent)
+
+### Fixed
+- **Collier (FL) grid postback (`scrapers/counties/collier.py`).** `www2.colliersheriff.org/arrestsearch/Report.aspx` redirects the timerLoad UpdatePanel to `errorpage.aspx` unless the User-Agent starts with `Mozilla/5.0`. Collier alone now sends the owner-approved self-identifying token `Mozilla/5.0 (compatible; ShamrockLeadsBot/1.0; +https://www.shamrockbailbonds.biz; public arrest records)`. `verify=True` stays on. No proxy, no stealth, no browser fingerprint. Every other scraper still uses `HONEST_USER_AGENT` (`ShamrockLeads/1.0 (...)`). A `pageRedirect` to `errorpage.aspx` still raises `egress_block`.
+- **Collier custody and bond.** Bond is unchanged from #251 (`6f6467ed`): a figure counts only from this person's `lblBondAmount` / `lblBondSummary` `$` text. Charge-text dollars are not a bond. Unknown bond stays `""`. A published `$0` stays `"0"`. Custody is copied only from this person's published `lblInCustody` span, verbatim, with `extra.status_source` `published_lblInCustody`. A missing span, a blank span, or no id prefix leaves `Status` `""` and records no `status_source`. A published `0` is kept.
+- **Health stays `unverified`.** Collier is not in `SCRAPER_SOURCE_STATES`, so Health remains `unverified` (matrix `candidate_productive`). This is not a promotion to `verified_public`. That waits on a separate Leads Ops write smoke.
+
+### Tests
+- Updated `tests/test_fl_collier_plain_custody.py`, `tests/test_fl_collier_bond_published_only.py`, and `tests/test_collier_glades_published_bond.py`.
+- `tests/test_fl_collier_bot_user_agent.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-11 (County Pulse FL Legacy State Filter, Asset Stamping Cache & Triage/Replay UI Polish)
 
 ### Fixed

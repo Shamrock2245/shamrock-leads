@@ -3,11 +3,18 @@ Collier County Arrest Scraper — ASP.NET ViewState Approach.
 
 Source: Collier County Sheriff's Office public arrest search
 URL: https://www2.colliersheriff.org/arrestsearch/Report.aspx
-Method: plain requests (scrapers.plain_http): honest User-Agent, TLS verified,
-no browser fingerprint impersonation.
+Method: plain requests (scrapers.plain_http): TLS verified (``verify=True``),
+no proxy, no stealth, no browser fingerprint impersonation.
 
-Custody: this is an arrest report, not a custody roster, and it publishes no
-custody / release field. Status is left "" (unknown), never assumed.
+The timerLoad UpdatePanel postback redirects to errorpage.aspx unless the
+User-Agent starts with ``Mozilla/5.0``. Owner-approved 2026-12-11: Collier
+alone sends ``COLLIER_USER_AGENT``, a self-identifying bot token with that
+prefix. Every other scraper keeps ``HONEST_USER_AGENT``.
+
+Custody: only this person's published ``lblInCustody`` span. The text is
+stored verbatim and ``extra_data["status_source"]`` is
+``published_lblInCustody``. A missing span, a blank span, or no id prefix
+leaves Status "" (unknown). Never assumed.
 
 Architecture:
 1. GET initial page → extract __VIEWSTATE + __VIEWSTATEGENERATOR
@@ -40,17 +47,28 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.5",
 }
 
+# Collier's timerLoad postback answers any User-Agent that does not start with
+# "Mozilla/5.0" by redirecting to errorpage.aspx. This token is Collier-only
+# (owner-approved 2026-12-11). It names ShamrockLeadsBot. It is not a browser
+# fingerprint. Other counties stay on HONEST_USER_AGENT.
+COLLIER_USER_AGENT = "Mozilla/5.0 (compatible; ShamrockLeadsBot/1.0; +https://www.shamrockbailbonds.biz; public arrest records)"
+
 RETRY_LIMIT = 3
 BACKOFF_BASE_S = 2.0
+
+
+def _session():
+    """Verified session whose User-Agent is the Collier-only bot token."""
+    return make_session({"User-Agent": COLLIER_USER_AGENT})
 
 
 class CollierCountyScraper(BaseScraper):
     """Collier County (FL) arrest scraper — ASP.NET ViewState + AJAX POST.
 
-    Stays unverified (CoS 2026-10-14). Without the Chrome disguise the plain
-    client's grid postback was redirected to errorpage.aspx in two reads; that
-    now raises EgressBlocked (``egress_block:``) so the run fails visibly
-    instead of parsing an empty roster. No workaround.
+    Stays unverified until a Leads Ops write smoke. Requests use
+    ``verify=True`` and ``COLLIER_USER_AGENT`` only. A ``pageRedirect`` to
+    errorpage.aspx still raises EgressBlocked (``egress_block:``) so a refused
+    grid is never parsed as an empty roster.
     """
 
     @property
@@ -61,7 +79,7 @@ class CollierCountyScraper(BaseScraper):
         """Scrape current inmate roster via ASP.NET ViewState postback."""
         from bs4 import BeautifulSoup
 
-        session = make_session()
+        session = _session()
 
         # ── Step 1: GET the initial page to extract ViewState ──
         logger.info(f"📡 Loading {SEARCH_URL}...")
@@ -186,7 +204,10 @@ class CollierCountyScraper(BaseScraper):
         ("No information available." or "<date> BONDED"). A bond counts only
         when this person's own bond span prints a ``$`` figure. Dollar figures
         in charge text ("GRAND THEFT ... $750-$5K") are never a bond, and an
-        unknown bond stays ``""`` (never ``"0"``).
+        unknown bond stays ``""`` (never ``"0"``). A published ``$0`` stays ``"0"``.
+
+        Custody: only this person's ``lblInCustody`` span, stored verbatim,
+        with ``status_source`` ``published_lblInCustody``. Otherwise Status is "".
         """
 
         # Parse the name
@@ -220,8 +241,6 @@ class CollierCountyScraper(BaseScraper):
         weight = ""
         agency = ""
         age = ""
-        # The arrest report publishes no custody/release field: unknown, never assumed.
-        status = ""
         charges_list = []
         bond_paid = "NO"
         bond_amount = ""  # published bond-span figure only; "" when unpublished
@@ -290,6 +309,8 @@ class CollierCountyScraper(BaseScraper):
         if not booking_number:
             return None
 
+        status, status_source = self._published_custody(entry, soup)
+
         for bond_text in self._bond_span_texts(tables, entry, soup):
             if "BONDED" in bond_text.upper():
                 bond_paid = "BONDED"
@@ -314,6 +335,8 @@ class CollierCountyScraper(BaseScraper):
             extra["hair_color"] = hair_color
         if eye_color:
             extra["eye_color"] = eye_color
+        if status_source:
+            extra["status_source"] = status_source
 
         return ArrestRecord(
             County=self.county,
@@ -381,6 +404,27 @@ class CollierCountyScraper(BaseScraper):
         except ValueError:
             return ""
         return f"{amount:.2f}".rstrip("0").rstrip(".") or "0"
+
+    @staticmethod
+    def _published_custody(entry: dict, soup: Any) -> tuple[str, str]:
+        """(Status, status_source) from this person's ``lblInCustody`` span only.
+
+        The span id shares the name-header prefix (``gvReport_ctlNN_ReportUC_``).
+        Without that prefix a neighbour's span cannot be ruled out, so custody
+        stays "" and no status_source is recorded. A missing or blank span is
+        the same. The published text is stored verbatim, including a published
+        ``0``. Nothing is invented.
+        """
+        prefix = (entry or {}).get("prefix") or ""
+        if not prefix or soup is None:
+            return "", ""
+        span = soup.find("span", id=prefix + "lblInCustody")
+        if span is None:
+            return "", ""
+        text = span.get_text(" ", strip=True)
+        if not text:
+            return "", ""
+        return text, "published_lblInCustody"
 
     # ── HTTP Helpers ──
 
@@ -458,7 +502,7 @@ class CollierCountyScraper(BaseScraper):
         except ImportError:
             return None
         try:
-            session = make_session()
+            session = _session()
             resp = self._fetch_with_retry(session, "GET", SEARCH_URL, headers=HEADERS)
             if resp is None or resp.status_code != 200:
                 return None

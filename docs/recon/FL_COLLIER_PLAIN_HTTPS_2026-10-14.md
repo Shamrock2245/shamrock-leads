@@ -1,5 +1,10 @@
 # Collier (FL): plain verified HTTPS, custody unknown (2026-10-14)
 
+Access after 2026-12-11: Collier sends a self-identifying bot User-Agent that
+starts with `Mozilla/5.0`, and custody is copied from the published
+`lblInCustody` span. See `docs/recon/FL_COLLIER_BOT_UA_2026-12-11.md`. The
+notes below are the 2026-10-14 honest-UA read. Health was left `unverified`.
+
 CoS asked to drop Collier's curl_cffi Chrome disguise and stop hard-coding
 "In Custody".
 

@@ -1,9 +1,11 @@
-"""Collier (FL): plain verified HTTPS, honest UA, custody never invented.
+"""Collier (FL): plain verified HTTPS, Collier-only bot UA, custody from the published span.
 
-* No curl_cffi impersonation / browser UA; requests go through scrapers.plain_http.
+* No curl_cffi impersonation, proxy, or browser fingerprint. Requests go through scrapers.plain_http.
+* User-Agent is COLLIER_USER_AGENT (self-identifying ShamrockLeadsBot, starts with Mozilla/5.0).
+  Other scrapers keep HONEST_USER_AGENT.
 * A bad certificate or 401/403/429 is raised (never retried / worked around).
 * The UpdatePanel "pageRedirect -> errorpage.aspx" answer is a block, not an empty roster.
-* The arrest report publishes no custody field, so Status is "" (unknown).
+* Status is the published lblInCustody text with status_source, else "" (unknown).
 * MongoWriter never $sets a blank status over a stored one.
 Synthetic data only; no network.
 """
@@ -16,8 +18,8 @@ import pytest
 import requests
 
 from core.models import ArrestRecord
-from scrapers.counties.collier import CollierCountyScraper
-from scrapers.plain_http import HONEST_USER_AGENT, SourceTLSInvalid
+from scrapers.counties.collier import COLLIER_USER_AGENT, CollierCountyScraper
+from scrapers.plain_http import SourceTLSInvalid
 from scrapers.scraper_resilience import EgressBlocked
 from tests.test_staff_edits_survive_rescrape import FakeArrests, _writer
 
@@ -54,17 +56,24 @@ def fake_http(monkeypatch):
 
 def test_module_has_no_impersonation_or_hardcoded_custody():
     src = (ROOT / "scrapers" / "counties" / "collier.py").read_text()
-    for banned in (r"curl_cffi", r"impersonate\s*=", r"Mozilla/5\.0", r"verify\s*=\s*False",
+    for banned in (r"curl_cffi", r"impersonate\s*=", r"verify\s*=\s*False",
+                   r"AppleWebKit", r"Chrome/", r"proxies\s*=", r"patchright",
+                   r"playwright", r"undetected",
                    r'status\s*=\s*"In Custody"', r'Status\s*=\s*"In Custody"'):
         assert not re.search(banned, src), banned
     assert "from scrapers.plain_http import" in src
+    assert COLLIER_USER_AGENT in src
+    assert COLLIER_USER_AGENT.startswith("Mozilla/5.0")
+    assert "ShamrockLeadsBot/1.0" in COLLIER_USER_AGENT
+    assert "Chrome" not in COLLIER_USER_AGENT and "AppleWebKit" not in COLLIER_USER_AGENT
 
 
-def test_requests_are_verified_and_honest(fake_http):
+def test_requests_are_verified_and_use_the_collier_bot_ua(fake_http):
     calls = fake_http(lambda m, u, kw: _resp(200, GET_HTML) if m == "GET" else _resp(200, "<table></table>"))
     assert CollierCountyScraper().scrape() == []
-    assert calls and all(kw["verify"] is True and "impersonate" not in kw for _m, kw, _h in calls)
-    assert all(h["User-Agent"] == HONEST_USER_AGENT for _m, _kw, h in calls)
+    assert calls and all(kw["verify"] is True and "impersonate" not in kw and "proxies" not in kw
+                         for _m, kw, _h in calls)
+    assert all(h["User-Agent"] == COLLIER_USER_AGENT for _m, _kw, h in calls)
 
 
 def test_error_redirect_is_a_block_not_empty(fake_http):
@@ -139,9 +148,11 @@ def test_writer_published_status_still_updates():
 
 
 def test_single_booking_block_raises(fake_http):
-    fake_http(lambda m, u, kw: _resp(200, GET_HTML) if m == "GET" else _resp(200, ERROR_DELTA, "text/plain"))
+    calls = fake_http(lambda m, u, kw: _resp(200, GET_HTML) if m == "GET" else _resp(200, ERROR_DELTA, "text/plain"))
     with pytest.raises(EgressBlocked):
         CollierCountyScraper()._fetch_single_booking("202600000123", "https://www2.colliersheriff.org/arrestsearch/Report.aspx")
+    assert calls and all(h["User-Agent"] == COLLIER_USER_AGENT and kw["verify"] is True
+                         for _m, kw, h in calls)
 
 
 def test_watcher_never_falls_back_to_generic_fetch_after_a_block(monkeypatch):
