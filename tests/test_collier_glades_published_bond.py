@@ -88,6 +88,8 @@ def test_collier_without_an_id_prefix_reads_no_bond():
     assert set(recs) == {"202600000501", "202600000502"}
     assert recs["202600000501"].Bond_Amount == ""
     assert recs["202600000502"].Bond_Amount == ""
+    assert recs["202600000501"].Status == "" and "status_source" not in recs["202600000501"].extra_data
+    assert recs["202600000502"].Status == "" and "status_source" not in recs["202600000502"].extra_data
 
 
 def test_collier_published_bond_span_still_counts():

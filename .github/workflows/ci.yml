@@ -144,6 +144,7 @@ jobs:
             tests/test_fl_osceola_plain_https.py \
             tests/test_fl_duval_no_robot_click.py \
             tests/test_fl_collier_plain_custody.py \
+            tests/test_fl_collier_bot_user_agent.py \
             tests/test_fl_plain_https_polk_volusia_pasco.py \
             tests/test_fl_volusia_honest_status.py \
             tests/test_mongo_clear_unpublished_status.py \
