@@ -39,6 +39,9 @@ ROOT = Path(__file__).resolve().parents[1]
         "Order: | Ascending Descending",
         "Inmate Name",
         "No Records Found",
+        "Statute",
+        "City/State/Zip:",
+        "100011",
     ],
 )
 def test_junk_names_are_rejected(bad_name):
@@ -77,6 +80,7 @@ def test_blank_name_allowed_for_verified_source_key_in_base_scraper():
         "SORTED_BY:_20261211",
         "SKIP TO MAIN CONTENT LOGOUT MY ACCOUNT HELP_20261211",
         "ORDER:_20261211",
+        "STATUTE_Statute\nOffense\nCourt\nWarrant\nBond",
     ],
 )
 def test_synthetic_chrome_booking_numbers_are_rejected(bad_bk):
@@ -99,12 +103,14 @@ def test_real_booking_numbers_pass_guard(good_bk):
 
 
 def test_broken_ga_scrapers_are_fail_closed():
+    from scrapers.counties_ga.fayette import FayetteScraper
     from scrapers.counties_ga.putnam import PutnamScraper
     from scrapers.counties_ga.sumter import SumterScraper
     from scrapers.counties_ga.taylor import TaylorScraper
     from scrapers.counties_ga.walton import WaltonScraper
 
     for cls, label in [
+        (FayetteScraper, "Fayette (GA)"),
         (PutnamScraper, "Putnam (GA)"),
         (SumterScraper, "Sumter (GA)"),
         (TaylorScraper, "Taylor (GA)"),

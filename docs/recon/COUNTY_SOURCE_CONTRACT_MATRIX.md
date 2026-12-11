@@ -24,7 +24,7 @@
 | AL | 67 | 16 | 4 | 0 | 0 | 51 | 12 |
 | CT | 12 | 6 | 0 | 0 | 6 | 1 | 5 |
 | FL | 67 | 67 | 4 | 19 | 19 | 0 | 25 |
-| GA | 159 | 85 | 0 | 0 | 144 | 0 | 15 |
+| GA | 159 | 85 | 0 | 0 | 143 | 0 | 16 |
 | LA | 64 | 13 | 3 | 1 | 4 | 46 | 10 |
 | MS | 82 | 9 | 1 | 0 | 4 | 69 | 8 |
 | NC | 100 | 60 | 3 | 13 | 0 | 70 | 14 |
@@ -32,7 +32,7 @@
 | TN | 96 | 22 | 9 | 0 | 74 | 0 | 13 |
 | TX | 254 | 34 | 2 | 0 | 0 | 252 | 0 |
 
-**Aggregate matrix counts:** verified public 33; candidate productive 35; recon only 251; unverified 489; fail closed 139.
+**Aggregate matrix counts:** verified public 33; candidate productive 35; recon only 250; unverified 489; fail closed 140.
 
 ## County matrix
 
@@ -239,7 +239,7 @@
 | GA | 107 | Emanuel County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 109 | Evans County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 111 | Fannin County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
-| GA | 113 | Fayette County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
+| GA | 113 | Fayette County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 115 | Floyd County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 117 | Forsyth County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 119 | Franklin County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |

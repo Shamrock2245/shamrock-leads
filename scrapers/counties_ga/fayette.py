@@ -5,6 +5,11 @@ Uses InteropWeb base class.
 from scrapers.interopweb_base import InteropWebBaseScraper
 
 class FayetteScraper(InteropWebBaseScraper):
+    SOURCE_CONTRACT_VALIDATED = False
+    SOURCE_CONTRACT_REASON = (
+        "Legacy InteropWebBaseScraper shifted columns on lookup.fayettesheriff.org, "
+        "emitting 'Statute'/'City/State/Zip:' names and multiline synthetic booking keys."
+    )
     @property
     def county(self) -> str:
         return "Fayette"

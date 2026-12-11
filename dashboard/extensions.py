@@ -775,6 +775,7 @@ SCRAPER_SOURCE_STATES: dict[str, str] = {
     "Coweta (GA)": "fail_closed",
     "Dawson (GA)": "fail_closed",
     "Dougherty (GA)": "fail_closed",
+    "Fayette (GA)": "fail_closed",
     "Forsyth (GA)": "fail_closed",
     "Gordon (GA)": "fail_closed",
     "Hall (GA)": "fail_closed",

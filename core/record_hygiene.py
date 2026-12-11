@@ -42,6 +42,13 @@ _PLACEHOLDER_NAMES = frozenset({
     "filter",
     "actions",
     "details",
+    "statute",
+    "offense",
+    "warrant",
+    "bond",
+    "court",
+    "city/state/zip",
+    "city/state/zip:",
 })
 
 # Regex matching HTML navigation/table UI chrome mistakenly parsed as a name.
@@ -49,7 +56,9 @@ _JUNK_NAME_PATTERN = (
     r"^(?:sorted\s*by|sort\s*by|order\s*:|skip\s+to\s+(?:main|content)"
     r"|logout|log\s+out|my\s+account|search\s+results|no\s+(?:records|inmates|results)"
     r"|inmate\s+name|booking\s+(?:number|date|#)|select\s+all|click\s+here"
-    r"|previous\s+page|next\s+page|page\s+\d+\s+of\s+\d+)\b"
+    r"|previous\s+page|next\s+page|page\s+\d+\s+of\s+\d+|city/state(?:/zip)?\s*:?"
+    r"|(?:statute|offense|warrant|bond|court)\s*$)\b"
+    r"|^\d+$"
     r"|:\s*$"
     r"|skip\s+to\s+main\s+content"
     r"|logout\s+my\s+account"
@@ -62,7 +71,8 @@ JUNK_NAME_RE = re.compile(_JUNK_NAME_PATTERN, re.IGNORECASE)
 # Regex matching broken/synthetic booking keys invented by legacy scrapers
 # when a portal table didn't match or had no source booking ID.
 _JUNK_BOOKING_PATTERN = (
-    r"^_\d{9,11}$"                           # XMLFeedBaseScraper empty-name unix ts (e.g. _1776021045)
+    r"[\r\n]"                                # Multiline scraped HTML table stuffed into booking key
+    r"|^_\d{9,11}$"                          # XMLFeedBaseScraper empty-name unix ts (e.g. _1776021045)
     r"|^(?:SORTED_BY|SORT_BY|ORDER)[:_]"     # SmartCOPBaseScraper layout-table key
     r"|SKIP[\s_]+TO[\s_]+MAIN"               # InteropWeb/nav chrome key
     r"|LOGOUT[\s_]+MY[\s_]+ACCOUNT"
