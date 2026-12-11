@@ -75,11 +75,16 @@ _JUNK_CHARGES_PATTERN = r"^Order:\s*\|\s*Ascending\s+Descending$"
 JUNK_CHARGES_RE = re.compile(_JUNK_CHARGES_PATTERN, re.IGNORECASE)
 
 
-def is_junk_name(name: Any) -> bool:
-    """Return True if ``name`` is blank, a placeholder, or scraped UI chrome."""
+def is_junk_name(name: Any, *, allow_blank: bool = False) -> bool:
+    """Return True if ``name`` is a placeholder or scraped UI chrome.
+
+    When ``allow_blank=True`` (used by ``BaseScraper.run()``), an empty name on
+    a record with a verified source booking number is allowed through so
+    listing-only or PII-free synthetic fixtures are not dropped.
+    """
     text = re.sub(r"\s+", " ", str(name or "")).strip()
     if not text:
-        return True
+        return not allow_blank
     if text.lower() in _PLACEHOLDER_NAMES:
         return True
     if "|" in text:
@@ -106,9 +111,10 @@ def is_junk_arrest_record(
     full_name: Any = "",
     booking_number: Any = "",
     charges: Any = "",
+    allow_blank_name: bool = False,
 ) -> bool:
     """Return True if a scraped arrest row is HTML UI chrome or broken placeholder data."""
-    if is_junk_name(full_name):
+    if is_junk_name(full_name, allow_blank=allow_blank_name):
         return True
     if booking_number and is_junk_booking_number(booking_number):
         return True

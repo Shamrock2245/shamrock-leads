@@ -996,7 +996,8 @@ class BaseScraper(ABC):
                     raw_record_count - len(records),
                 )
 
-            # Drop HTML UI chrome / empty-name placeholder rows before scoring or writing
+            # Drop HTML UI chrome / placeholder rows before scoring or writing
+            # (allow blank names when a real source booking number is present).
             pre_hygiene_count = len(records)
             records = [
                 r for r in records
@@ -1004,6 +1005,7 @@ class BaseScraper(ABC):
                     full_name=getattr(r, "Full_Name", ""),
                     booking_number=getattr(r, "Booking_Number", ""),
                     charges=getattr(r, "Charges", ""),
+                    allow_blank_name=True,
                 )
             ]
             if len(records) < pre_hygiene_count:

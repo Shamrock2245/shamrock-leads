@@ -61,6 +61,14 @@ def test_real_human_names_pass_hygiene(good_name):
     assert is_junk_arrest_record(full_name=good_name, booking_number="2026-004123") is False
 
 
+def test_blank_name_allowed_for_verified_source_key_in_base_scraper():
+    # PII-free fixtures / listing-only rows with a verified source key pass when allow_blank_name=True
+    assert is_junk_arrest_record(full_name="", booking_number="1034500", allow_blank_name=True) is False
+    # Still blocked if the booking key itself is synthetic or the name is explicit chrome
+    assert is_junk_arrest_record(full_name="", booking_number="_1776021045", allow_blank_name=True) is True
+    assert is_junk_arrest_record(full_name="Sorted By:", booking_number="1034500", allow_blank_name=True) is True
+
+
 @pytest.mark.parametrize(
     "bad_bk",
     [
