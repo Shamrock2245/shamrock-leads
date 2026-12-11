@@ -10,6 +10,7 @@ import urllib.parse
 
 from scrapers.base_scraper import BaseScraper
 from core.models import ArrestRecord
+from core.record_hygiene import is_junk_arrest_record
 
 class InteropWebBaseScraper(BaseScraper):
     """
@@ -140,6 +141,8 @@ class InteropWebBaseScraper(BaseScraper):
                             pass
                 
                 full_name = f"{last_name}, {first_name}".strip().rstrip(",").strip()
+                if is_junk_arrest_record(full_name=full_name, booking_number=booking_number, charges=charges):
+                    continue
                 record = ArrestRecord(
                     County=self.county,
                     State=(getattr(self, "state", None) or "FL"),

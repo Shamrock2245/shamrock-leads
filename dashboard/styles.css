@@ -444,6 +444,84 @@ th[data-sort].sort-desc::after{content:'▼';opacity:.8;color:var(--accent)}
 .btn-detail{background:var(--surface);border:1px solid var(--border);color:var(--text-secondary);padding:6px 12px;border-radius:8px;font-size:12px;cursor:pointer;transition:var(--transition)}
 .btn-detail:hover{border-color:var(--accent);color:var(--accent)}
 
+/* ── Defendants Desk V2 — Actionable KPI Bar, Outreach Strip & Paperwork Readiness ── */
+.def-desk-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:10px 0 14px}
+.def-kpi-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:3px}
+.def-kpi-card.def-kpi-emerald{border-color:rgba(16,185,129,.35);background:linear-gradient(135deg,rgba(16,185,129,.08),transparent)}
+.def-kpi-card.def-kpi-amber{border-color:rgba(245,158,11,.35);background:linear-gradient(135deg,rgba(245,158,11,.08),transparent)}
+.def-kpi-card.def-kpi-blue{border-color:rgba(59,130,246,.35);background:linear-gradient(135deg,rgba(59,130,246,.08),transparent)}
+.def-kpi-label{font-size:10px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);font-weight:700}
+.def-kpi-value{font-size:14px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.def-card.def-card-hot{border-color:rgba(245,158,11,.42)}
+.def-card.def-card-has-indem{border-color:rgba(16,185,129,.48)}
+.def-header-left{min-width:0;flex:1;padding-right:10px}
+.def-submeta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:11px;color:var(--muted)}
+.def-county-pill{background:rgba(59,130,246,.14);color:#93c5fd;border:1px solid rgba(59,130,246,.28);border-radius:5px;padding:1px 6px;font-weight:700;font-size:10px}
+.def-fresh-pill{color:var(--text-secondary);font-size:11px;font-weight:600}
+.def-booking-num{font-family:var(--font-mono,ui-monospace,monospace);font-size:10px;opacity:.8}
+.def-badge-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.def-chip{display:inline-flex;align-items:center;gap:3px;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:.2px}
+.def-chip-write{background:rgba(16,185,129,.16);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}
+.def-chip-active{background:rgba(34,197,94,.2);color:#86efac;border:1px solid rgba(34,197,94,.45)}
+.def-chip-past{background:rgba(16,185,129,.15);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}
+.def-chip-packet{background:rgba(168,85,247,.18);color:#d8b4fe;border:1px solid rgba(168,85,247,.4)}
+.def-chip-repeat{background:rgba(245,158,11,.18);color:#fcd34d;border:1px solid rgba(245,158,11,.38)}
+.def-chip-1stapp{background:rgba(239,68,68,.2);color:#fca5a5;border:1px solid rgba(239,68,68,.45)}
+.def-chip-intake{background:rgba(14,165,233,.18);color:#7dd3fc;border:1px solid rgba(14,165,233,.35)}
+
+.def-prem-est{font-size:11px;font-weight:700;color:#34d399;text-align:right;margin-top:3px;letter-spacing:.2px}
+.def-outreach-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 11px;border-radius:8px;margin-bottom:10px;border:1px solid var(--border);background:var(--surface)}
+.def-outreach-strip.has-contact{border-color:rgba(16,185,129,.4);background:rgba(16,185,129,.08)}
+.def-outreach-strip.has-discovery{border-color:rgba(59,130,246,.38);background:rgba(59,130,246,.08)}
+.def-outreach-info{min-width:0;flex:1}
+.def-outreach-title{font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.def-outreach-sub{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.def-phone-link{color:#6ee7b7;font-weight:700;text-decoration:none}
+.def-phone-link:hover{text-decoration:underline}
+.def-rel-tag{color:var(--muted);font-weight:500;font-size:11px}
+.def-muted-tag{color:var(--muted);font-style:italic}
+.def-quick-text-btn,.def-quick-find-btn{flex-shrink:0;min-height:32px;padding:5px 10px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;transition:var(--transition)}
+.def-quick-text-btn{background:#2563eb;color:#fff;border:1px solid rgba(96,165,250,.5)}
+.def-quick-text-btn:hover{background:#1d4ed8}
+.def-quick-find-btn{background:rgba(59,130,246,.16);color:#93c5fd;border:1px solid rgba(59,130,246,.38)}
+.def-quick-find-btn:hover{background:rgba(59,130,246,.28);color:#fff}
+
+.def-facts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.def-mono{font-family:var(--font-mono,ui-monospace,monospace);font-size:12px}
+.def-charges-box{background:rgba(0,0,0,.14);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.def-readiness-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-top:4px}
+.def-chk-list{display:flex;flex-wrap:wrap;gap:4px}
+.def-chk{font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px}
+.def-chk.ok{background:rgba(16,185,129,.14);color:#6ee7b7;border:1px solid rgba(16,185,129,.3)}
+.def-chk.miss{background:rgba(148,163,184,.1);color:var(--muted);border:1px solid var(--border)}
+.def-id-drawer{margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)}
+
+.def-footer-v2{flex-direction:column;gap:8px;padding:10px 14px}
+.def-footer-primary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
+.def-footer-primary>button{min-height:36px;max-width:none !important;flex:none !important;font-size:12px !important;font-weight:700 !important;padding:7px 10px !important}
+.def-footer-secondary{display:flex;flex-wrap:wrap;gap:5px;width:100%}
+.def-footer-secondary>button{flex:0 1 auto !important;max-width:none !important;min-height:30px;padding:4px 8px !important;font-size:11px !important}
+
+.def-skeleton-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;grid-column:1/-1}
+.def-skeleton-card{height:310px;border-radius:var(--radius);background:linear-gradient(90deg,var(--card) 25%,var(--surface) 50%,var(--card) 75%);background-size:200% 100%;animation:defShimmer 1.4s infinite;border:1px solid var(--border)}
+@keyframes defShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.def-spinner-row{display:flex;justify-content:center;padding:12px;grid-column:1/-1}
+.def-spinner{width:18px;height:18px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:defSpin .7s linear infinite;display:inline-block}
+@keyframes defSpin{to{transform:rotate(360deg)}}
+.def-empty-state{grid-column:1/-1;text-align:center;padding:36px 20px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.def-empty-title{font-size:15px;font-weight:700;color:var(--text)}
+.def-empty-sub{font-size:13px;color:var(--muted);margin-top:6px}
+
+@media(max-width:900px){
+  .def-desk-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+  .def-desk-kpis{grid-template-columns:1fr}
+  .def-footer-primary{grid-template-columns:1fr}
+  .def-footer-primary>button,.def-quick-text-btn,.def-quick-find-btn{min-height:44px}
+}
+
 /* ── Command Center Enhancements ── */
 .accent-card{border:1px solid rgba(16,185,129,.3) !important;background:linear-gradient(135deg,rgba(16,185,129,.04),rgba(59,130,246,.02)) !important}
 .bond-queue-table{width:100%;font-size:13px}

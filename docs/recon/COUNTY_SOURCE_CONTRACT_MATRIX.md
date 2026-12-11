@@ -24,7 +24,7 @@
 | AL | 67 | 16 | 4 | 0 | 0 | 51 | 12 |
 | CT | 12 | 6 | 0 | 0 | 6 | 1 | 5 |
 | FL | 67 | 67 | 4 | 19 | 19 | 0 | 25 |
-| GA | 159 | 85 | 0 | 0 | 148 | 0 | 11 |
+| GA | 159 | 85 | 0 | 0 | 144 | 0 | 15 |
 | LA | 64 | 13 | 3 | 1 | 4 | 46 | 10 |
 | MS | 82 | 9 | 1 | 0 | 4 | 69 | 8 |
 | NC | 100 | 60 | 3 | 13 | 0 | 70 | 14 |
@@ -32,7 +32,7 @@
 | TN | 96 | 22 | 9 | 0 | 74 | 0 | 13 |
 | TX | 254 | 34 | 2 | 0 | 0 | 252 | 0 |
 
-**Aggregate matrix counts:** verified public 33; candidate productive 35; recon only 255; unverified 489; fail closed 135.
+**Aggregate matrix counts:** verified public 33; candidate productive 35; recon only 251; unverified 489; fail closed 139.
 
 ## County matrix
 
@@ -300,7 +300,7 @@
 | GA | 231 | Pike County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 233 | Polk County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 235 | Pulaski County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
-| GA | 237 | Putnam County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
+| GA | 237 | Putnam County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 239 | Quitman County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 241 | Rabun County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 243 | Randolph County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
@@ -312,11 +312,11 @@
 | GA | 255 | Spalding County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 257 | Stephens County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 259 | Stewart County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
-| GA | 261 | Sumter County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
+| GA | 261 | Sumter County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 263 | Talbot County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 265 | Taliaferro County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 267 | Tattnall County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
-| GA | 269 | Taylor County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
+| GA | 269 | Taylor County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 271 | Telfair County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 273 | Terrell County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 275 | Thomas County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
@@ -330,7 +330,7 @@
 | GA | 291 | Union County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 293 | Upson County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 295 | Walker County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
-| GA | 297 | Walton County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
+| GA | 297 | Walton County | Adjacent repo coverage | registered | fail_closed | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 299 | Ware County | Adjacent repo coverage | registered | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 301 | Warren County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |
 | GA | 303 | Washington County | Adjacent repo coverage | recon_required | recon_only | — | Passive public verification incomplete; no bypass or record probe | Official county sheriff/jail current-roster contract not safely verified via passive public access; no snippet or registry code treated as proof. |

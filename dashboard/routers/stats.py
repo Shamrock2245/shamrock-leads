@@ -127,6 +127,26 @@ def _build_leads_query(query: LeadsQueryModel):
         q["scraped_at"] = {"$gte": cut.strftime("%Y-%m-%dT%H:%M:%S")}
     if query.min_bond is not None:
         q["bond_amount"] = {"$gte": query.min_bond}
+    if getattr(query, "min_score", None) is not None:
+        q["lead_score"] = {"$gte": query.min_score}
+    if getattr(query, "needs_bond", False):
+        zero_bond_or = [
+            {"bond_amount": {"$lte": 0}},
+            {"bond_amount": None},
+            {"bond_amount": ""},
+            {"bond_amount": "0"},
+            {"bond_amount": {"$exists": False}},
+        ]
+        if "$or" in q:
+            existing = q.pop("$or")
+            if "$and" in q:
+                q["$and"].extend([{"$or": existing}, {"$or": zero_bond_or}])
+            else:
+                q["$and"] = [{"$or": existing}, {"$or": zero_bond_or}]
+        elif "$and" in q:
+            q["$and"].append({"$or": zero_bond_or})
+        else:
+            q["$or"] = zero_bond_or
     if query.search:
         escaped = re_mod.escape(query.search)
         sor = [
@@ -155,8 +175,14 @@ def _build_leads_query(query: LeadsQueryModel):
     hide = fail_closed_exclusion(
         named, include_fail_closed=bool(getattr(query, "include_fail_closed", False)),
     )
-    if hide:
-        q["$nor"] = hide["$nor"]
+    nor_clauses: list[dict] = []
+    if hide and hide.get("$nor"):
+        nor_clauses.extend(hide["$nor"])
+    if getattr(query, "exclude_junk", False):
+        from core.record_hygiene import junk_arrest_mongo_nor_clauses
+        nor_clauses.extend(junk_arrest_mongo_nor_clauses())
+    if nor_clauses:
+        q["$nor"] = nor_clauses
     return q
 
 
@@ -432,6 +458,43 @@ async def api_leads(
     arrests = get_collection("arrests")
     try:
         mongo_query = _build_leads_query(query)
+        if getattr(query, "has_indemnitor", False):
+            from dashboard.services.defendant_enrichment import get_booking_numbers_with_indemnitor
+            indem_bookings = await get_booking_numbers_with_indemnitor()
+            if not indem_bookings:
+                from config.write_counties import WRITE_ELIGIBLE_COUNTIES
+                from dashboard.services.source_state_filter import (
+                    default_write_book_counties,
+                    fail_closed_labels,
+                )
+                counties_list, scraped_last_hour = await asyncio.gather(
+                    _cached_counties_list(arrests),
+                    _cached_scraped_last_hour(arrests),
+                )
+                return {
+                    "leads": [], "total": 0, "page": query.page, "limit": query.limit,
+                    "pages": 1, "counties": counties_list,
+                    "write_counties": default_write_book_counties(WRITE_ELIGIBLE_COUNTIES),
+                    "fail_closed_counties": list(fail_closed_labels()),
+                    "include_fail_closed": bool(query.include_fail_closed),
+                    "activity": {"scraped_last_hour": scraped_last_hour},
+                    "desk_summary": {
+                        "page_bond_total": 0.0, "page_premium_est": 0.0,
+                        "hot_count": 0, "outreach_ready_count": 0,
+                        "has_indemnitor_count": 0, "paperwork_ready_count": 0,
+                    },
+                    "query": {
+                        "status": query.status, "county": query.county,
+                        "state": getattr(query, "state", "") or "",
+                        "search": query.search, "sort": query.sort or "scraped_at",
+                        "order": query.order,
+                    },
+                }
+            if "$and" in mongo_query:
+                mongo_query["$and"].append({"booking_number": {"$in": sorted(indem_bookings)}})
+            else:
+                mongo_query["booking_number"] = {"$in": sorted(indem_bookings)}
+
         # Align with frontend default (scraped_at) and LeadsQueryModel default.
         sort_map = {
             "scraped_at": "scraped_at",
@@ -452,18 +515,24 @@ async def api_leads(
             "_id": 0, "full_name": 1, "first_name": 1, "last_name": 1,
             "booking_number": 1, "county": 1, "state": 1, "charges": 1, "bond_amount": 1,
             "bond_type": 1, "lead_score": 1, "lead_status": 1, "status": 1,
-            "arrest_date": 1, "booking_date": 1, "court_date": 1, "court_time": 1,
-            "court_location": 1, "case_number": 1, "dob": 1, "sex": 1,
-            "race": 1, "address": 1, "detail_url": 1, "facility": 1,
+            "custody_status": 1, "arrest_date": 1, "booking_date": 1, "booking_time": 1,
+            "court_date": 1, "court_time": 1, "court_location": 1, "case_number": 1,
+            "dob": 1, "sex": 1, "race": 1, "address": 1, "detail_url": 1, "facility": 1,
             "mugshot_url": 1, "scraped_at": 1, "created_at": 1, "charge_details": 1,
-            "poa_number": 1,
+            "poa_number": 1, "fta_risk_score": 1, "fta_risk_level": 1,
+            "fta_risk_confidence": 1, "extra_data": 1,
         }
 
         async def _fetch_page():
             leads_list = []
+            # When sorting by lead_score or bond_amount, break ties by scraped_at desc
+            sort_spec = [(mongo_sort, sort_order)]
+            if mongo_sort in ("lead_score", "bond_amount"):
+                sort_spec.append(("scraped_at", -1))
+            sort_spec.append(("booking_number", -1))
             cursor = (
                 arrests.find(mongo_query, projection)
-                .sort([(mongo_sort, sort_order), ("booking_number", -1)])
+                .sort(sort_spec)
                 .skip(skip)
                 .limit(query.limit)
             )
@@ -506,12 +575,17 @@ async def api_leads(
             leads_list = merge_leads_with_past_bonds(leads_list, past_bonds, limit=query.limit)
             total = total + added
 
+        desk_summary = None
+        if getattr(query, "enrich", False):
+            from dashboard.services.defendant_enrichment import enrich_leads_for_desk
+            desk_summary = await enrich_leads_for_desk(leads_list)
+
         from config.write_counties import WRITE_ELIGIBLE_COUNTIES
         from dashboard.services.source_state_filter import (
             default_write_book_counties,
             fail_closed_labels,
         )
-        return {
+        payload = {
             "leads": leads_list, "total": total, "page": query.page, "limit": query.limit,
             "pages": max(1, (total + query.limit - 1) // query.limit),
             "counties": counties_list,
@@ -530,6 +604,9 @@ async def api_leads(
                 "order": query.order,
             },
         }
+        if desk_summary is not None:
+            payload["desk_summary"] = desk_summary
+        return payload
     except Exception as e:
         return {"error": str(e)}
 

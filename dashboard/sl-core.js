@@ -18,7 +18,7 @@ window.SL_STATE = {
   counties: [], writeCounties: [], failClosedCounties: [], selectedCounties: [], days: 0, custody: '', status: '',
   stateCode: '', minBond: 0, search: '', sort: 'scraped_at', order: 'desc',
   page: 1, limit: 50, leads: [], total: 0, pages: 1,
-  defSort: 'bond_amount', defOrder: 'desc', defCustody: '', defCounty: '', defSelectedCounties: [], defBond: 0, defPage: 1, defLimit: 48,
+  defSort: 'lead_score', defOrder: 'desc', defCustody: 'true', defState: '', defMinScore: 1, defNeedsBond: false, defView: 'actionable', defCounty: '', defSelectedCounties: [], defBond: 500, defPage: 1, defLimit: 24,
   scraperData: {}, mongoData: {}, prevHotCount: -1,
   // Badge counters (incremented by SSE, reset on tab visit)
   badges: {
@@ -881,12 +881,10 @@ function toggleDefCounty(county, checked) {
   } else if (!checked) {
     SL_STATE.defSelectedCounties = SL_STATE.defSelectedCounties.filter(c => c !== county);
   }
-  // Newest first after county pick
-  SL_STATE.defSort = 'scraped_at';
-  SL_STATE.defOrder = 'desc';
+  // Keep actionable lead_score ranking when picking a county (or respect current sort)
+  SL_STATE.defSort = document.getElementById('defSort')?.value || SL_STATE.defSort || 'lead_score';
+  SL_STATE.defOrder = (SL_STATE.defSort === 'full_name' || SL_STATE.defSort === 'county') ? 'asc' : 'desc';
   SL_STATE.defPage = 1;
-  const defSortEl = document.getElementById('defSort');
-  if (defSortEl) defSortEl.value = 'scraped_at';
 
   updateDefCountyLabel();
   buildDefCountyOptions(SL_STATE.counties);
@@ -947,12 +945,10 @@ async function applyDefCountyPreset(name) {
     SL_STATE.defSelectedCounties = [...(PRESETS[name] || [])];
   }
   SL_STATE.defSelectedCounties = dropFailClosed(SL_STATE.defSelectedCounties);
-  // Newest first after preset
-  SL_STATE.defSort = 'scraped_at';
-  SL_STATE.defOrder = 'desc';
+  // Preserve chosen actionable sort instead of forcing raw scraped_at
+  SL_STATE.defSort = document.getElementById('defSort')?.value || SL_STATE.defSort || 'lead_score';
+  SL_STATE.defOrder = (SL_STATE.defSort === 'full_name' || SL_STATE.defSort === 'county') ? 'asc' : 'desc';
   SL_STATE.defPage = 1;
-  const defSortEl2 = document.getElementById('defSort');
-  if (defSortEl2) defSortEl2.value = 'scraped_at';
 
   updateDefCountyLabel();
   buildDefCountyOptions(counties);
@@ -1090,10 +1086,15 @@ function setBond(v) {
   document.querySelectorAll('#bondRange button').forEach(b => b.classList.remove('active'));
   event.target.classList.add('active'); applyFilters();
 }
-function setDefBond(v) {
-  SL_STATE.defBond = v; SL_STATE.defPage = 1;
-  document.querySelectorAll('#defBondRange button').forEach(b => b.classList.remove('active'));
-  event.target.classList.add('active'); loadDefendants();
+function setDefBond(v, btnEl) {
+  SL_STATE.defBond = Number(v) || 0;
+  SL_STATE.defNeedsBond = false;
+  SL_STATE.defPage = 1;
+  document.querySelectorAll('#defBondRange button').forEach(b => {
+    const bv = Number(b.dataset.bond);
+    b.classList.toggle('active', btnEl ? b === btnEl : bv === SL_STATE.defBond);
+  });
+  loadDefendants();
 }
 function sortBy(field) {
   if (SL_STATE.sort === field) SL_STATE.order = SL_STATE.order === 'desc' ? 'asc' : 'desc';

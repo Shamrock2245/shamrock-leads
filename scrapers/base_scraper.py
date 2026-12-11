@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 
 from core.booking_identity import public_booking_number
 from core.models import ArrestRecord
+from core.record_hygiene import is_junk_arrest_record, is_junk_booking_number
 from scoring.lead_scorer import LeadScorer
 from config.relay_only import is_relay_only
 from scrapers.scraper_resilience import (
@@ -676,7 +677,9 @@ class BaseScraper(ABC):
         writing, notifications, or dashboard metrics.
         """
         booking = str(value or "").strip()
-        return bool(booking) and not bool(cls._SYNTHETIC_BOOKING_RE.fullmatch(booking))
+        if not booking or bool(cls._SYNTHETIC_BOOKING_RE.fullmatch(booking)):
+            return False
+        return not is_junk_booking_number(booking)
 
     @classmethod
     def _filter_records_without_source_booking(cls, records: List[ArrestRecord]) -> List[ArrestRecord]:
@@ -991,6 +994,23 @@ class BaseScraper(ABC):
                     "%s: dropped %d rows without a source-provided booking identifier",
                     self.county,
                     raw_record_count - len(records),
+                )
+
+            # Drop HTML UI chrome / empty-name placeholder rows before scoring or writing
+            pre_hygiene_count = len(records)
+            records = [
+                r for r in records
+                if not is_junk_arrest_record(
+                    full_name=getattr(r, "Full_Name", ""),
+                    booking_number=getattr(r, "Booking_Number", ""),
+                    charges=getattr(r, "Charges", ""),
+                )
+            ]
+            if len(records) < pre_hygiene_count:
+                logger.warning(
+                    "%s: dropped %d junk/UI-chrome rows before scoring",
+                    self.county,
+                    pre_hygiene_count - len(records),
                 )
 
             # ── Step 1b: Schema-drift check (fail loudly) ──

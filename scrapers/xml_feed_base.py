@@ -13,6 +13,7 @@ import requests
 
 from scrapers.base_scraper import BaseScraper
 from core.models import ArrestRecord
+from core.record_hygiene import is_junk_arrest_record
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,10 @@ class XMLFeedBaseScraper(BaseScraper):
                 if not bond or not bond.replace('.', '').isdigit():
                     bond = "0"
                     
+                booking_id = booking_num or (f"{last_name.upper()}_{int(time.time())}" if last_name else "")
+                if is_junk_arrest_record(full_name=full_name, booking_number=booking_id, charges=charges):
+                    continue
+
                 record = ArrestRecord(
                     County=self.county,
                     State=(getattr(self, "state", None) or "FL"),
@@ -120,7 +125,7 @@ class XMLFeedBaseScraper(BaseScraper):
                     First_Name=first_name,
                     Last_Name=last_name,
                     Middle_Name=middle_name,
-                    Booking_Number=booking_num or f"{last_name.upper()}_{int(time.time())}",
+                    Booking_Number=booking_id,
                     Booking_Date=booking_date,
                     Charges=charges,
                     Bond_Amount=bond,

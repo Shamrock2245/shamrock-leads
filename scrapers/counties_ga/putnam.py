@@ -5,6 +5,11 @@ Uses SmartCOPBaseScraper.
 from scrapers.smartcop_base import SmartCOPBaseScraper
 
 class PutnamScraper(SmartCOPBaseScraper):
+    SOURCE_CONTRACT_VALIDATED = False
+    SOURCE_CONTRACT_REASON = (
+        "Pointed at Putnam FL (smartweb.pcso.us) via legacy SmartCOPBaseScraper "
+        "which scrapes layout chrome ('Sorted By:') and synthesizes booking keys."
+    )
     @property
     def county(self) -> str:
         return "Putnam"

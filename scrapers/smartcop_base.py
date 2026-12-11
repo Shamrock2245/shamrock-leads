@@ -11,6 +11,7 @@ from typing import List, Optional  # noqa: F401 — Optional used in proxy_attem
 
 from scrapers.base_scraper import BaseScraper
 from core.models import ArrestRecord
+from core.record_hygiene import is_junk_arrest_record
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,8 @@ class SmartCOPBaseScraper(BaseScraper):
             booking_number = f"{last_name.upper()}_{booking_date.replace('-', '')}"
             charges = " | ".join([t for t in texts[3:] if t and len(t) > 3])
             full_name = f"{last_name}, {first_name}".strip().rstrip(",").strip()
+            if is_junk_arrest_record(full_name=full_name, booking_number=booking_number, charges=charges):
+                continue
 
             records.append(ArrestRecord(
                 County=self.county,
@@ -240,6 +243,8 @@ class SmartCOPBaseScraper(BaseScraper):
                 booking_number = f"{last_name.upper()}_{booking_date.replace('-', '')}"
                 charges = " | ".join([t for t in texts[3:] if t and len(t) > 3])
                 full_name = f"{last_name}, {first_name}".strip().rstrip(",").strip()
+                if is_junk_arrest_record(full_name=full_name, booking_number=booking_number, charges=charges):
+                    continue
 
                 records.append(ArrestRecord(
                     County=self.county,

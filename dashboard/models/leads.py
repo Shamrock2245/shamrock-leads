@@ -13,6 +13,11 @@ class LeadsQueryModel(BaseModel):
     custody: Optional[str] = Field(default="", description="Custody status filter: true (in custody) or released")
     days: Optional[int] = Field(default=None, description="Number of recent days to filter by scraped_at")
     min_bond: Optional[float] = Field(default=None, description="Minimum bond amount")
+    min_score: Optional[int] = Field(default=None, description="Minimum lead_score threshold (e.g. 1 to exclude Disqualified, 40 Warm+, 70 Hot)")
+    has_indemnitor: bool = Field(default=False, description="Filter to defendants with a linked indemnitor or pending cosigner intake")
+    needs_bond: bool = Field(default=False, description="Filter to defendants with $0 / unset bond (First Appearance watch)")
+    exclude_junk: bool = Field(default=False, description="Hide historical scraped UI-chrome / placeholder junk rows")
+    enrich: bool = Field(default=False, description="Batch-enrich page results with indemnitor, intake, contact, packet, and ID counts")
     search: Optional[str] = Field(default="", description="Regex search query across names, charges, booking, or case numbers")
     sort: Optional[str] = Field(default="scraped_at", description="Field to sort by (default scraped_at for live view)")
     order: Optional[str] = Field(default="desc", description="Sort direction: asc or desc")
@@ -48,5 +53,16 @@ class LeadsQueryModel(BaseModel):
             return None
         try:
             return float(v)
+        except (ValueError, TypeError):
+            return None
+
+    @field_validator("min_score", mode="before")
+    @classmethod
+    def validate_min_score(cls, v) -> Optional[int]:
+        """Gracefully handle empty strings and parse int."""
+        if v == "" or v is None:
+            return None
+        try:
+            return int(v)
         except (ValueError, TypeError):
             return None

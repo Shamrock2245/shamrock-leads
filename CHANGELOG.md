@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-11 (Defendants Desk Overhaul & Scraped Junk-Record Hygiene)
+
+### Fixed
+- **Scraped UI-chrome & synthetic-key hygiene (`core/record_hygiene.py`, `scrapers/base_scraper.py`, `scrapers/smartcop_base.py`, `scrapers/interopweb_base.py`, `scrapers/xml_feed_base.py`):** Added a single-source-of-truth junk-record guard that blocks HTML UI chrome (`"Sorted By:"`, `"Skip to Main Content Logout My Account Help"`, `"Order: | Ascending Descending"`, `"Unknown"`) and broken synthetic booking numbers (`_1776021045`, `SORTED_BY:_20261211`) from entering MongoDB.
+- **Fail-closed misconfigured GA scrapers (`scrapers/counties_ga/{putnam,sumter,taylor,walton}.py`, `dashboard/extensions.py`, `docs/recon/COUNTY_SOURCE_CONTRACT_MATRIX.md`):** Marked `Putnam (GA)`, `Sumter (GA)`, `Taylor (GA)` (which pointed at FL SmartWEB portals via legacy `SmartCOPBaseScraper`), and `Walton (GA)` (legacy `XMLFeedBaseScraper` emitting blank-name rows) as `SOURCE_CONTRACT_VALIDATED = False` / `fail_closed`.
+- **Defendants Tab broken controls & layout (`dashboard/index.html`, `dashboard/sl-features.js`, `dashboard/sl-core.js`, `dashboard/styles.css`):**
+  - Implemented the previously missing `applySavedView()` handler and upgraded top views to default to **Actionable Desk** (`In Custody`, qualified non-disqualified leads, `$500+` bond, `Lead Score` sort, `exclude_junk=true`), while auto-relaxing default filters whenever searching directly by name/booking/POA/case.
+  - Wired `has_indemnitor=true`, `min_score`, `needs_bond`, `exclude_junk`, and `enrich` in `dashboard/models/leads.py` and `dashboard/routers/stats.py` (also restored `fta_risk_score`/`fta_risk_level` in `/api/leads` projection).
+  - Replaced 48 eager per-card `/uploads` N+1 requests with a single parallel server-side batch enrichment (`dashboard/services/defendant_enrichment.py`) surfacing linked indemnitors + click-to-call/text phones, pending intakes, discovered family contacts, DocuSeal/active bond status, estimated 10% bail premium, ID photo counts, and a collapsible lazy ID drawer, plus fixed the stray closing `</div>` bug on defendant cards.
+  - Added `scripts/purge_junk_arrests.py` (dry-run by default) to inspect or remove historical scraped junk rows from MongoDB.
+
+### Tests
+- Added `tests/test_defendants_desk_hygiene.py` (registered in `.github/workflows/ci.yml`).
+
 ## [Unreleased] — 2026-12-11 (Collier FL bot User-Agent)
 
 ### Fixed

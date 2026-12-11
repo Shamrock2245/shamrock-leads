@@ -5,6 +5,11 @@ Uses SmartCOPBaseScraper.
 from scrapers.smartcop_base import SmartCOPBaseScraper
 
 class TaylorScraper(SmartCOPBaseScraper):
+    SOURCE_CONTRACT_VALIDATED = False
+    SOURCE_CONTRACT_REASON = (
+        "Pointed at Taylor FL (smartcop.taylorsheriff.org) via legacy SmartCOPBaseScraper "
+        "which scrapes layout chrome ('Sorted By:') and synthesizes booking keys."
+    )
     @property
     def county(self) -> str:
         return "Taylor"

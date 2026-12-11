@@ -70,12 +70,172 @@ async function _safeFetch(url, opts) {
   return r.json();
 }
 
+// ── Defendants Desk Helpers ──
+function _escDefHtml(val) {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function _defFreshnessLabel(l) {
+  const raw = l.booking_date || l.arrest_date || l.scraped_at || l.created_at || '';
+  if (!raw) return '';
+  const dt = new Date(raw);
+  if (!isNaN(dt.getTime())) {
+    const diffMs = Date.now() - dt.getTime();
+    if (diffMs >= 0 && diffMs < 3600000) {
+      const m = Math.max(1, Math.round(diffMs / 60000));
+      return `${m}m ago`;
+    }
+    if (diffMs >= 3600000 && diffMs < 86400000 * 2) {
+      const h = Math.round(diffMs / 3600000);
+      return `${h}h ago`;
+    }
+    return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  return String(raw).slice(0, 10);
+}
+
+function _setBondRangeActive(amount) {
+  document.querySelectorAll('#defBondRange button').forEach(b => {
+    const bv = Number(b.dataset.bond);
+    b.classList.toggle('active', bv === Number(amount));
+  });
+}
+
+/** Switch between curated actionable views on the Defendants Desk */
+function applySavedView(view, btnEl) {
+  const v = view || 'actionable';
+  SL_STATE.defView = v;
+  SL_STATE.defPage = 1;
+  SL_STATE.defNeedsBond = false;
+
+  document.querySelectorAll('#defSavedViews .view-tab').forEach(b => {
+    b.classList.toggle('active', btnEl ? b === btnEl : b.dataset.view === v);
+  });
+
+  const sortEl = document.getElementById('defSort');
+  const custEl = document.getElementById('defCustody');
+  const scoreEl = document.getElementById('defMinScore');
+  const indemEl = document.getElementById('defHasIndemnitor');
+
+  if (v === 'actionable') {
+    SL_STATE.defSort = 'lead_score';
+    SL_STATE.defCustody = 'true';
+    SL_STATE.defMinScore = 1;
+    SL_STATE.defBond = 500;
+    if (indemEl) indemEl.checked = false;
+  } else if (v === 'high_value') {
+    SL_STATE.defSort = 'bond_amount';
+    SL_STATE.defCustody = 'true';
+    SL_STATE.defMinScore = 40;
+    SL_STATE.defBond = 5000;
+    if (indemEl) indemEl.checked = false;
+  } else if (v === 'has_indemnitor') {
+    SL_STATE.defSort = 'scraped_at';
+    SL_STATE.defCustody = '';
+    SL_STATE.defMinScore = null;
+    SL_STATE.defBond = 0;
+    if (indemEl) indemEl.checked = true;
+  } else if (v === 'needs_bond') {
+    SL_STATE.defSort = 'scraped_at';
+    SL_STATE.defCustody = 'true';
+    SL_STATE.defMinScore = null;
+    SL_STATE.defBond = 0;
+    SL_STATE.defNeedsBond = true;
+    if (indemEl) indemEl.checked = false;
+  } else if (v === 'in_custody') {
+    SL_STATE.defSort = 'lead_score';
+    SL_STATE.defCustody = 'true';
+    SL_STATE.defMinScore = null;
+    SL_STATE.defBond = 0;
+    if (indemEl) indemEl.checked = false;
+  } else if (v === 'high_risk') {
+    SL_STATE.defSort = 'bond_amount';
+    SL_STATE.defCustody = 'true';
+    SL_STATE.defMinScore = 1;
+    SL_STATE.defBond = 10000;
+    if (indemEl) indemEl.checked = false;
+  } else {
+    // 'all' — All Valid defendants (still hides scraped UI-chrome junk)
+    SL_STATE.defSort = 'lead_score';
+    SL_STATE.defCustody = '';
+    SL_STATE.defMinScore = null;
+    SL_STATE.defBond = 0;
+    if (indemEl) indemEl.checked = false;
+  }
+
+  if (sortEl) sortEl.value = SL_STATE.defSort;
+  if (custEl) custEl.value = SL_STATE.defCustody;
+  if (scoreEl) scoreEl.value = SL_STATE.defMinScore == null ? '' : String(SL_STATE.defMinScore);
+  _setBondRangeActive(SL_STATE.defBond);
+
+  loadDefendants();
+}
+window.applySavedView = applySavedView;
+
+/** Lazily toggle & hydrate the 3-slot ID/Selfie drawer on a specific card */
+function toggleDefIdDrawer(bookingNumber, btnEl) {
+  const safe = String(bookingNumber || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const drawer = document.getElementById('defIdDrawer_' + safe);
+  if (!drawer) return;
+  const opening = drawer.style.display === 'none' || !drawer.style.display;
+  drawer.style.display = opening ? 'block' : 'none';
+  if (btnEl) btnEl.classList.toggle('active', opening);
+  if (opening && !drawer.dataset.loaded) {
+    drawer.dataset.loaded = '1';
+    if (typeof window.loadDefendantIdPhotos === 'function') {
+      window.loadDefendantIdPhotos(bookingNumber);
+    } else {
+      _loadDefIdPhotosInline(bookingNumber);
+    }
+  }
+}
+window.toggleDefIdDrawer = toggleDefIdDrawer;
+
+function _toggleInlineBondEdit(bookingNumber) {
+  const safe = String(bookingNumber || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const row = document.getElementById('defBondEditRow_' + safe);
+  if (!row) return;
+  const show = row.style.display === 'none';
+  row.style.display = show ? 'flex' : 'none';
+  if (show) {
+    const inp = document.getElementById('defBondAmt_' + safe);
+    if (inp) { inp.focus(); inp.select(); }
+  }
+}
+window._toggleInlineBondEdit = _toggleInlineBondEdit;
+
+function _renderDeskKpis(total, leadsCount, summary) {
+  const kTotal = document.getElementById('defKpiTotal');
+  const kValue = document.getElementById('defKpiValue');
+  const kHot = document.getElementById('defKpiHot');
+  const kReady = document.getElementById('defKpiReady');
+  if (!kTotal) return;
+  const s = summary || {};
+  kTotal.textContent = `${total.toLocaleString()} total (${leadsCount} shown)`;
+  const bondTot = Number(s.page_bond_total || 0);
+  const premEst = Number(s.page_premium_est || 0);
+  kValue.textContent = bondTot > 0
+    ? `$${Math.round(bondTot).toLocaleString()} · ~$${Math.round(premEst).toLocaleString()} prem`
+    : '$0 on page';
+  kHot.textContent = `${Number(s.hot_count || 0)} hot on page`;
+  kReady.textContent = `${Number(s.outreach_ready_count || 0)} contactable · ${Number(s.paperwork_ready_count || 0)} ready to write`;
+}
+
 // ── Defendants ──
 async function loadDefendants() {
-  const search = document.getElementById('defSearch')?.value || '';
-  const sort = document.getElementById('defSort')?.value || SL_STATE.defSort || 'scraped_at';
+  const search = (document.getElementById('defSearch')?.value || '').trim();
+  const isSearching = search.length >= 2;
+  const sort = document.getElementById('defSort')?.value || SL_STATE.defSort || 'lead_score';
   if (window.SL_STATE) SL_STATE.defSort = sort;
-  const custody = document.getElementById('defCustody')?.value || '';
+  const custody = document.getElementById('defCustody')?.value ?? SL_STATE.defCustody ?? '';
+  const stateFilter = document.getElementById('defStateFilter')?.value || SL_STATE.defState || '';
+  const minScoreEl = document.getElementById('defMinScore');
+  const minScoreRaw = minScoreEl ? minScoreEl.value : (SL_STATE.defMinScore == null ? '' : String(SL_STATE.defMinScore));
   // Multi-select: prefer state array; fall back to hidden field (comma-joined)
   const selected = (window.SL_STATE && Array.isArray(SL_STATE.defSelectedCounties))
     ? SL_STATE.defSelectedCounties
@@ -83,17 +243,35 @@ async function loadDefendants() {
   const county = selected.length
     ? selected.join(',')
     : (document.getElementById('defCountyFilter')?.value || '');
-  const limit = parseInt(document.getElementById('defLimit')?.value || SL_STATE.defLimit);
+  const limit = parseInt(document.getElementById('defLimit')?.value || SL_STATE.defLimit || 24, 10);
   const minBond = SL_STATE.defBond || 0;
   const order = (sort === 'full_name' || sort === 'county') ? 'asc' : 'desc';
 
-  const p = new URLSearchParams({ limit: limit, sort: sort, order: order, page: SL_STATE.defPage });
+  const p = new URLSearchParams({
+    limit: limit,
+    sort: sort,
+    order: order,
+    page: SL_STATE.defPage || 1,
+    exclude_junk: 'true',
+    enrich: 'true',
+  });
   if (search) p.set('search', search);
-  if (custody) p.set('custody', custody);
+  if (stateFilter) p.set('state', stateFilter);
   if (county) p.set('county', county);
-  if (minBond) p.set('min_bond', minBond);
+  // When searching directly by name/booking/POA/case, don't hide results behind default custody/score/bond filters
+  if (!isSearching) {
+    if (custody) p.set('custody', custody);
+    if (minBond) p.set('min_bond', minBond);
+    if (minScoreRaw !== '') p.set('min_score', minScoreRaw);
+    if (SL_STATE.defNeedsBond) p.set('needs_bond', 'true');
+  }
   const hasIndemnitor = document.getElementById('defHasIndemnitor')?.checked;
   if (hasIndemnitor) p.set('has_indemnitor', 'true');
+
+  const grid = document.getElementById('defendantGrid');
+  if (grid && !grid.dataset.initialLoaded) {
+    grid.innerHTML = '<div class="def-skeleton-grid"><div class="def-skeleton-card"></div><div class="def-skeleton-card"></div><div class="def-skeleton-card"></div></div>';
+  }
 
   try {
     const d = await _safeFetch(`${API}/api/leads?${p}`);
@@ -104,48 +282,163 @@ async function loadDefendants() {
     SL_STATE.defPage = d.page || 1;
 
     document.getElementById('defResultsMeta').textContent = `${total.toLocaleString()} defendants · Page ${SL_STATE.defPage}/${pages}`;
+    _renderDeskKpis(total, leads.length, d.desk_summary);
 
     // Store leads in a map for lookup by booking number
     window._leadMap = window._leadMap || {};
     leads.forEach(l => { if (l.booking_number) window._leadMap[l.booking_number] = l; });
 
-    const grid = document.getElementById('defendantGrid');
+    if (!grid) return;
+    grid.dataset.initialLoaded = '1';
+
     grid.innerHTML = leads.map(l => {
-      const bond = l.bond_amount||0;
-      const bc = bond>=10000?'high':bond>=2500?'mid':'low';
-      const stVal = (l.status||'').trim();
+      const desk = l.desk || {};
+      const bond = Number(l.bond_amount || 0);
+      const estPrem = Number(desk.estimated_premium || (bond > 0 ? Math.max(bond * 0.10, 100) : 0));
+      const bc = bond >= 10000 ? 'high' : bond >= 2500 ? 'mid' : 'low';
+      const stVal = (l.status || l.custody_status || '').trim();
       const stLower = stVal.toLowerCase();
-      const stBadge = stLower.includes('custody')?'custody':stLower.includes('release')||stLower.includes('bonded')?'released':stLower.includes('not in')?'released':'other';
-      const sc = (l.lead_status||'').toLowerCase();
-      const scoreCls = sc==='hot'?'score-hot':sc==='warm'?'score-warm':'score-cold';
-      const bkSafe = String(l.booking_number||'').replace(/'/g,"\\'");
-      const bkEscD = String(l.booking_number||'').replace(/"/g,'&quot;');
-      const custDrop = `<select class="def-status-badge ${stBadge}" style="cursor:pointer;border:1px solid var(--border);background:transparent;padding:2px 6px;font-size:11px;border-radius:6px" onchange="updateCustody('${bkEscD}',this.value,this)"><option value="" ${!stVal?'selected':''}>${stVal||'\u2014'}</option><option value="In Custody" ${'In Custody'===stVal?'selected':''}>In Custody</option><option value="Not In Custody" ${'Not In Custody'===stVal?'selected':''}>Not In Custody</option><option value="Released" ${'Released'===stVal?'selected':''}>Released</option><option value="Bonded Out" ${'Bonded Out'===stVal?'selected':''}>Bonded Out</option></select>`;
-      const slotId = 'defIdSlots_' + String(l.booking_number || '').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const bondEditId = 'defBondAmt_' + String(l.booking_number || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const stBadge = stLower.includes('custody') || stLower.includes('booked') || stLower.includes('held')
+        ? 'custody'
+        : stLower.includes('release') || stLower.includes('bonded') || stLower.includes('not in')
+          ? 'released'
+          : 'other';
+      const sc = (l.lead_status || '').toLowerCase();
+      const scoreCls = sc === 'hot' ? 'score-hot' : sc === 'warm' ? 'score-warm' : 'score-cold';
+      const bkRaw = String(l.booking_number || '');
+      const bkSafe = bkRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const bkEscD = _escDefHtml(bkRaw);
+      const nameRaw = String(l.full_name || 'Unknown');
+      const nameSafe = nameRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const nameEsc = _escDefHtml(nameRaw);
+      const countyRaw = String(l.county || '');
+      const stateRaw = String(l.state || 'FL').toUpperCase();
+      const countyLabel = countyRaw ? `${countyRaw} (${stateRaw})` : '—';
+      const countySafe = countyRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const chargesRaw = String(l.charges || '');
+      const chargesSafe = chargesRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
+      const chargesEsc = _escDefHtml(chargesRaw);
+      const safeId = bkRaw.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const slotId = 'defIdSlots_' + safeId;
+      const drawerId = 'defIdDrawer_' + safeId;
+      const bondEditId = 'defBondAmt_' + safeId;
+      const bondEditRowId = 'defBondEditRow_' + safeId;
       const bondPillLabel = bond > 0 ? ('$' + bond.toLocaleString()) : '$0 — set bond';
+      const freshness = _defFreshnessLabel(l);
+
+      const custDrop = `<select class="def-status-badge ${stBadge}" style="cursor:pointer;border:1px solid var(--border);background:transparent;padding:2px 6px;font-size:11px;border-radius:6px" onchange="updateCustody('${bkEscD}',this.value,this)"><option value="" ${!stVal?'selected':''}>${_escDefHtml(stVal)||'\u2014'}</option><option value="In Custody" ${'In Custody'===stVal?'selected':''}>In Custody</option><option value="Not In Custody" ${'Not In Custody'===stVal?'selected':''}>Not In Custody</option><option value="Released" ${'Released'===stVal?'selected':''}>Released</option><option value="Bonded Out" ${'Bonded Out'===stVal?'selected':''}>Bonded Out</option></select>`;
+
       const isPastBond = !!(l.is_past_bond || l.lead_status === 'past_bond' || l.bond_source);
-      const pastBondBadge = isPastBond
-        ? `<div style="margin-top:4px"><span style="background:rgba(16,185,129,0.18);color:#6ee7b7;border:1px solid rgba(16,185,129,0.4);border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;display:inline-block" title="Shamrock wrote this person before">☘️ Past Bond${l.poa_number ? ' · POA ' + l.poa_number : ''}${l.premium_amount ? ' · Prem $' + Number(l.premium_amount).toLocaleString() : ''}</span></div>`
-        : '';
-      const pastBondFacts = isPastBond
-        ? `<div class="def-row"><div class="def-field"><span class="def-label">POA</span><span class="def-value">${l.poa_number||'\u2014'}</span></div><div class="def-field"><span class="def-label">Case</span><span class="def-value">${l.case_number||'\u2014'}</span></div><div class="def-field"><span class="def-label">Premium</span><span class="def-value">${l.premium_amount ? '$'+Number(l.premium_amount).toLocaleString() : '\u2014'}</span></div><div class="def-field"><span class="def-label">Indemnitor</span><span class="def-value">${l.indemnitor_name||'\u2014'}</span></div></div>`
-        : '';
       const isLeeDef = _isLeeFlorida(l.county, l.state);
       const isNoBondDef = bond === 0 || (l.bond_type || '').toUpperCase().includes('NO BOND') || (l.bond_type || '').toUpperCase().includes('HOLD');
-      const leeBadgeDef = (isLeeDef && isNoBondDef)
-        ? `<div style="margin-top:4px"><span style="background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.5);border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;display:inline-block;cursor:pointer" title="Lee County First Appearance: 10:00 AM Weekdays / 8:30 AM Weekends & Holidays (Re-check court & leeclerk.org)" onclick="event.stopPropagation();refreshDefendantFromSource('${bkEscD}',this)">⏰ 1st App Watch</span></div>`
-        : '';
-      const readyChip = `<div style="margin-top:4px">${readinessChipHtml(l)}</div>`;
+
+      // Status / Intelligence badges
+      const topBadges = [];
+      if (desk.write_eligible) {
+        topBadges.push(`<span class="def-chip def-chip-write" title="Shamrock can write this bond directly">☘️ Write</span>`);
+      }
+      if (desk.active_bond_status) {
+        topBadges.push(`<span class="def-chip def-chip-active" title="Active bond on file">🔒 ${_escDefHtml(desk.active_bond_status.toUpperCase())}${desk.active_poa ? ' · ' + _escDefHtml(desk.active_poa) : ''}</span>`);
+      } else if (isPastBond) {
+        topBadges.push(`<span class="def-chip def-chip-past" title="Shamrock wrote this person before">☘️ Past Bond${l.poa_number ? ' · POA ' + _escDefHtml(l.poa_number) : ''}</span>`);
+      }
+      if (desk.packet_status) {
+        topBadges.push(`<span class="def-chip def-chip-packet" title="DocuSeal packet status">📄 DocuSeal: ${_escDefHtml(desk.packet_status)}</span>`);
+      }
+      if ((desk.repeat_arrests || 1) > 1) {
+        topBadges.push(`<span class="def-chip def-chip-repeat" title="Multiple bookings on record">🔁 ${desk.repeat_arrests}x</span>`);
+      }
+      if (isLeeDef && isNoBondDef) {
+        topBadges.push(`<span class="def-chip def-chip-1stapp" style="cursor:pointer" title="Lee County First Appearance: 10:00 AM Weekdays / 8:30 AM Weekends & Holidays (Click to re-check)" onclick="event.stopPropagation();refreshDefendantFromSource('${bkEscD}',this)">⏰ 1st App Watch</span>`);
+      }
+
+      // Outreach & Contact Strip — makes reaching out effortless
+      const indemnitors = Array.isArray(desk.indemnitors) ? desk.indemnitors : [];
+      const primaryIndem = indemnitors[0] || null;
+      const topContact = desk.top_contact || null;
+      const primaryPhone = desk.primary_phone || (primaryIndem && primaryIndem.phone) || (topContact && topContact.phone) || '';
+      const primaryPhoneSafe = String(primaryPhone).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const iMsgTarget = primaryPhone ? primaryPhoneSafe : bkEscD;
+      const iMsgRecipientName = primaryIndem && primaryIndem.name ? primaryIndem.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'") : nameSafe;
+
+      let outreachStripHtml = '';
+      if (primaryIndem) {
+        const indPhoneHtml = primaryIndem.phone
+          ? `<a href="tel:${_escDefHtml(primaryIndem.phone)}" class="def-phone-link" onclick="event.stopPropagation()">📞 ${_escDefHtml(primaryIndem.phone)}</a>`
+          : `<span class="def-muted-tag">No phone yet</span>`;
+        const relTxt = primaryIndem.relationship ? ` <span class="def-rel-tag">(${_escDefHtml(primaryIndem.relationship)})</span>` : '';
+        const extraCnt = indemnitors.length > 1 ? ` <span class="def-rel-tag">+${indemnitors.length - 1}</span>` : '';
+        const srcTag = desk.intake ? `<span class="def-chip def-chip-intake">📥 ${_escDefHtml(desk.intake.source)}</span>` : '';
+        outreachStripHtml = `
+          <div class="def-outreach-strip has-contact" onclick="event.stopPropagation()">
+            <div class="def-outreach-info">
+              <div class="def-outreach-title">👤 ${_escDefHtml(primaryIndem.name)}${relTxt}${extraCnt} ${srcTag}</div>
+              <div class="def-outreach-sub">${indPhoneHtml}</div>
+            </div>
+            <button type="button" class="def-quick-text-btn" onclick="SLiMessage&&SLiMessage.openCompose('${iMsgTarget}','${iMsgRecipientName}')" title="Text cosigner via BlueBubbles">💬 Text</button>
+          </div>`;
+      } else if (desk.discovered_contacts_count > 0) {
+        const preview = topContact
+          ? `${_escDefHtml(topContact.name)}${topContact.phone ? ' · ' + _escDefHtml(topContact.phone) : ''}`
+          : `${desk.discovered_contacts_count} possible family contact${desk.discovered_contacts_count === 1 ? '' : 's'}`;
+        outreachStripHtml = `
+          <div class="def-outreach-strip has-discovery" onclick="event.stopPropagation()">
+            <div class="def-outreach-info">
+              <div class="def-outreach-title">🔎 ${desk.discovered_contacts_count} Family Contact${desk.discovered_contacts_count === 1 ? '' : 's'} Found</div>
+              <div class="def-outreach-sub">${preview}</div>
+            </div>
+            <button type="button" class="def-quick-find-btn" onclick="SLContact.openModal('${bkSafe}','${nameSafe}','${countySafe}',${bond},'${bkSafe}')">Open →</button>
+          </div>`;
+      } else {
+        outreachStripHtml = `
+          <div class="def-outreach-strip empty" onclick="event.stopPropagation()">
+            <div class="def-outreach-info">
+              <div class="def-outreach-sub">No cosigner or family contact linked yet</div>
+            </div>
+            <button type="button" class="def-quick-find-btn" onclick="SLContact.openModal('${bkSafe}','${nameSafe}','${countySafe}',${bond},'${bkSafe}')">🔎 Find / Add Cosigner</button>
+          </div>`;
+      }
+
+      // Paperwork readiness micro-checklist
+      const rInfo = appearanceBondReadiness(l);
+      const idCount = Number(desk.id_photo_count || 0);
+      const hasCase = !rInfo.missing.includes('case');
+      const hasPoa = !rInfo.missing.includes('poa');
+      const chkBond = bond > 0 ? '<span class="def-chk ok">✓ Bond $</span>' : '<span class="def-chk miss">○ Bond $</span>';
+      const chkCase = hasCase ? `<span class="def-chk ok" title="Case # on file">✓ Case #</span>` : '<span class="def-chk miss">○ Case #</span>';
+      const chkPoa = hasPoa ? '<span class="def-chk ok">✓ POA</span>' : '<span class="def-chk miss">○ POA</span>';
+      const chkIds = idCount > 0
+        ? `<span class="def-chk ok" style="cursor:pointer" onclick="event.stopPropagation();toggleDefIdDrawer('${bkSafe}')">✓ IDs ${idCount}/3</span>`
+        : `<span class="def-chk miss" style="cursor:pointer" onclick="event.stopPropagation();toggleDefIdDrawer('${bkSafe}')">○ IDs 0/3</span>`;
+
+      const chargeCount = Array.isArray(l.charge_details) ? l.charge_details.length : (desk.charge_count || 0);
+      const caseDisplay = (l.case_number && String(l.case_number).trim() !== bkRaw)
+        ? _escDefHtml(l.case_number)
+        : (Array.isArray(l.charge_details) && l.charge_details.find(c => c && (c.case_number || c.caseNumber)))
+          ? _escDefHtml((l.charge_details.find(c => c && (c.case_number || c.caseNumber)) || {}).case_number || (l.charge_details.find(c => c && (c.case_number || c.caseNumber)) || {}).caseNumber)
+          : '—';
+
       const leeClerkBtn = isLeeDef
-        ? `<button class="btn-detail" style="background:rgba(59,130,246,0.2);color:#93c5fd;border:1px solid rgba(59,130,246,0.4)" onclick="event.stopPropagation();window.open('https://matrix.leeclerk.org/Home/Search?query=${encodeURIComponent(l.case_number || l.booking_number || '')}','_blank')" title="Search Lee County Clerk of Court (leeclerk.org)">🏛️ LeeClerk</button>`
+        ? `<button class="btn-detail" style="background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.38)" onclick="event.stopPropagation();window.open('https://matrix.leeclerk.org/Home/Search?query=${encodeURIComponent(l.case_number || l.booking_number || '')}','_blank')" title="Search Lee County Clerk of Court (leeclerk.org)">🏛️ LeeClerk</button>`
         : '';
 
-      return `<div class="def-card" data-booking="${bkEscD}">
-        <div class="def-card-header"><div><div class="def-name ld-clickable" title="Open lead detail" onclick="event.stopPropagation();SLProspective&&SLProspective.openDetail('${bkSafe}')">${l.full_name||'Unknown'}</div><div class="def-booking">${(window.slBookingLabel ? window.slBookingLabel(l.booking_number) : l.booking_number)||'\u2014'} ${readyChip}${leeBadgeDef}${pastBondBadge}</div></div>
+      const detailUrlSafe = String(l.detail_url || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+      return `<div class="def-card ${sc === 'hot' ? 'def-card-hot' : ''} ${primaryIndem ? 'def-card-has-indem' : ''}" data-booking="${bkEscD}">
+        <div class="def-card-header">
+          <div class="def-header-left">
+            <div class="def-name ld-clickable" title="Open lead detail" onclick="event.stopPropagation();SLProspective&&SLProspective.openDetail('${bkSafe}')">${nameEsc}</div>
+            <div class="def-submeta">
+              <span class="def-county-pill">${_escDefHtml(countyLabel)}</span>
+              ${freshness ? `<span class="def-fresh-pill" title="Booking / scrape recency">🕐 ${_escDefHtml(freshness)}</span>` : ''}
+              <span class="def-booking-num">${_escDefHtml((window.slBookingLabel ? window.slBookingLabel(l.booking_number) : l.booking_number) || '—')}</span>
+            </div>
+            ${topBadges.length ? `<div class="def-badge-row">${topBadges.join('')}</div>` : ''}
+          </div>
           <div class="def-bond-edit-wrap" onclick="event.stopPropagation()">
-            <div class="def-bond-pill ${bc} ${bond<=0?'bond-zero':''}" title="Click amount to edit — scrapers often leave $0 until first appearance">${bondPillLabel}</div>
-            <div class="def-bond-edit-row">
+            <div class="def-bond-pill ${bc} ${bond <= 0 ? 'bond-zero' : ''}" style="cursor:pointer" onclick="_toggleInlineBondEdit('${bkSafe}')" title="Click to edit bond amount">${bondPillLabel}</div>
+            ${estPrem > 0 ? `<div class="def-prem-est" title="Estimated 10% Florida bail premium">~$${Math.round(estPrem).toLocaleString()} prem</div>` : ''}
+            <div class="def-bond-edit-row" id="${bondEditRowId}" style="display:${bond <= 0 ? 'flex' : 'none'}">
               <span class="def-bond-edit-prefix">$</span>
               <input type="number" class="def-bond-input" id="${bondEditId}" min="0" step="1" inputmode="decimal"
                 value="${bond > 0 ? bond : ''}" placeholder="0"
@@ -155,49 +448,71 @@ async function loadDefendants() {
             </div>
           </div>
         </div>
+
         <div class="def-body">
-          <div class="def-section"><div class="def-section-title">📋 Details</div><div class="def-row"><div class="def-field"><span class="def-label">County</span><span class="def-value">${l.county||'\u2014'}</span></div><div class="def-field"><span class="def-label">DOB</span><span class="def-value">${l.dob||'\u2014'}</span></div><div class="def-field"><span class="def-label">Status</span>${custDrop}</div><div class="def-field"><span class="def-label">Score</span><span class="score-pill ${scoreCls}" id="defScore_${bondEditId}">${l.lead_score||0} ${l.lead_status||''}</span></div><div class="def-field"><span class="def-label">FTA Risk</span>${_ftaBadgeDef(l)||'<span style="font-size:11px;color:var(--text-muted)">—</span>'}</div></div>${pastBondFacts}</div>
-          <div class="def-section"><div class="def-section-title" style="display:flex;justify-content:space-between;align-items:center"><span>⚖️ Charges</span><button type="button" class="btn-detail" style="font-size:10px;padding:2px 8px;background:rgba(168,85,247,0.2);color:#c084fc;border:1px solid rgba(168,85,247,0.4);border-radius:4px" onclick="event.stopPropagation();openChargeBondsModal('${bkEscD}')">⚖️ Per-Charge Bonds</button></div><div class="def-row wide"><div class="def-value" style="font-size:12px;white-space:normal">${l.charges||'\u2014'}</div></div></div>
-          <div class="def-section" onclick="event.stopPropagation()">
+          ${outreachStripHtml}
+
+          <div class="def-facts-grid">
+            <div class="def-field"><span class="def-label">Score</span><span class="score-pill ${scoreCls}" id="defScore_${bondEditId}">${l.lead_score || 0} ${_escDefHtml(l.lead_status || '')}</span></div>
+            <div class="def-field"><span class="def-label">Status</span>${custDrop}</div>
+            <div class="def-field"><span class="def-label">Case #</span><span class="def-value def-mono">${caseDisplay}</span></div>
+            <div class="def-field"><span class="def-label">DOB / FTA</span><span class="def-value">${_escDefHtml(l.dob || '—')} ${_ftaBadgeDef(l)}</span></div>
+          </div>
+
+          <div class="def-section def-charges-box">
+            <div class="def-section-title" style="display:flex;justify-content:space-between;align-items:center">
+              <span>⚖️ Charges${chargeCount > 0 ? ' (' + chargeCount + ')' : ''}</span>
+              <button type="button" class="btn-detail" style="font-size:10px;padding:2px 8px;background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.38);border-radius:4px" onclick="event.stopPropagation();openChargeBondsModal('${bkEscD}')">⚖️ Per-Charge Bonds</button>
+            </div>
+            <div class="def-charges def-value" style="font-size:12px;white-space:normal;line-height:1.45">${chargesEsc || '—'}</div>
+          </div>
+
+          <div class="def-readiness-bar" onclick="event.stopPropagation()">
+            ${readinessChipHtml(l)}
+            <div class="def-chk-list">${chkBond}${chkCase}${chkPoa}${chkIds}</div>
+          </div>
+
+          <div class="def-id-drawer" id="${drawerId}" style="display:none" onclick="event.stopPropagation()">
             <div class="def-section-title">🪪 Driver License / ID &amp; Selfie</div>
             <div class="id-photo-slots" id="${slotId}" data-booking="${bkEscD}">
-              <div style="color:var(--muted);font-size:12px;padding:6px;grid-column:1/-1">Loading ID photos…</div>
+              <div class="def-spinner-row"><span class="def-spinner"></span></div>
             </div>
           </div>
         </div>
-        <div class="def-card-footer">
-          <button class="btn-detail" onclick="event.stopPropagation(); if('${(l.detail_url||'').replace(/'/g,"\\'")}') window.open('${(l.detail_url||'').replace(/'/g,"\\'")}'); else toast('No source booking URL on this record','error')">🔗 Source</button>
-          ${isPastBond ? '' : `<button class="btn-detail btn-refresh-source" id="btnRefresh_${bondEditId}"
-            style="${isNoBondDef ? 'background:rgba(234,179,8,0.25);color:#fde047;border:1px solid rgba(234,179,8,0.5);font-weight:700' : ''}"
-            onclick="event.stopPropagation(); refreshDefendantFromSource('${bkEscD}', this)"
-            title="Re-fetch updated bond info from county booking sheet">⚡ Fetch Bond</button>`}
-          ${leeClerkBtn}
-          ${isLeeDef ? `<button class="btn-detail" style="background:rgba(16,185,129,0.12);color:#6ee7b7;border:1px solid rgba(16,185,129,0.35)" onclick="event.stopPropagation();openLeeBookingImport('${bkSafe}')" title="Open the live Lee booking page, then click the Lee bookmarklet to merge case #s and charges onto this record">🔖 Import booking</button>` : ''}
-          <button class="slc-notes-btn" onclick="openShamrockNotes('${bkEscD}')" title="Shamrock Notes">📝 Notes</button>
-          <button class="btn-imessage-send" onclick="SLiMessage&&SLiMessage.openCompose('${bkEscD}','${(l.full_name||'').replace(/'/g,"\'")}')" title="Send iMessage">💬 iMsg</button>
-          <button class="btn-contact-indem" onclick="SLContact.openModal('${bkSafe}','${(l.full_name||'').replace(/'/g,"\\\\'")}',' ${l.county||''}',${bond},'${String(l.booking_number||'')}')">📞 Contact</button>
-          <button class="btn-track-lead" id="trackBtn_${bkEscD}" onclick="SLProspective.trackLead('${bkSafe}','${(l.full_name||'').replace(/'/g,"\\\\'")}','${l.county||''}',${bond},'${(l.charges||'').replace(/'/g,"\\\\'")}',${l.lead_score||0},'${l.lead_status||''}')">☘️ Track</button>
-          <button class="btn-write-bond" title="Hydrate this arrest, pick surety, assign one POA per charge, then print unsigned appearance bonds. DocuSeal stays a separate e-sign track."
-            onclick="event.stopPropagation();openDefendantWritePrint('${bkSafe}')">☘️ Write / Print</button>
-          <button class="btn-lifecycle" onclick="SLLifecycle&&SLLifecycle.open('${bkSafe}',{defendantName:'${(l.full_name||'').replace(/'/g,"\\'")}'})" title="Full bond lifecycle timeline">☘️ Life</button>
-          <button class="btn-detail" style="background:rgba(239,68,68,.2);color:#fca5a5;border:1px solid rgba(239,68,68,.45)"
-            onclick="event.stopPropagation();SLAdminHygiene&&SLAdminHygiene.deleteFromCard('${bkEscD}','${(l.full_name||'').replace(/'/g,"\\'")}','${(l.county||'').replace(/'/g,"\\'")}','${(l.state||'').replace(/'/g,"\\'")}')"
-            title="Superadmin: permanently delete this lead and related records">🗑️ Delete</button>
-        </div>    </div>
+
+        <div class="def-card-footer def-footer-v2">
+          <div class="def-footer-primary">
+            <button class="btn-contact-indem" onclick="SLContact.openModal('${bkSafe}','${nameSafe}','${countySafe}',${bond},'${bkSafe}')" title="Find family contacts & manage indemnitors">📞 ${primaryIndem ? 'Indemnitor' : 'Find Contact'}</button>
+            <button class="btn-imessage-send" onclick="SLiMessage&&SLiMessage.openCompose('${iMsgTarget}','${iMsgRecipientName}')" title="Send iMessage via BlueBubbles">💬 iMessage</button>
+            <button class="btn-write-bond" title="Hydrate this arrest, pick surety, assign one POA per charge, then print unsigned appearance bonds. DocuSeal stays a separate e-sign track."
+              onclick="event.stopPropagation();openDefendantWritePrint('${bkSafe}')">☘️ Write / Print</button>
+          </div>
+          <div class="def-footer-secondary">
+            <button class="slc-notes-btn" onclick="openShamrockNotes('${bkEscD}')" title="Shamrock Notes">📝 Notes</button>
+            <button class="btn-detail" onclick="event.stopPropagation();toggleDefIdDrawer('${bkSafe}', this)" title="Upload or view Driver License / ID & Selfie">🪪 IDs (${idCount}/3)</button>
+            ${isPastBond ? '' : `<button class="btn-detail btn-refresh-source" id="btnRefresh_${bondEditId}"
+              style="${isNoBondDef ? 'background:rgba(234,179,8,0.22);color:#fde047;border:1px solid rgba(234,179,8,0.45);font-weight:700' : ''}"
+              onclick="event.stopPropagation(); refreshDefendantFromSource('${bkEscD}', this)"
+              title="Re-fetch updated bond info from county booking sheet">⚡ Fetch Bond</button>`}
+            ${leeClerkBtn}
+            ${isLeeDef ? `<button class="btn-detail" style="background:rgba(16,185,129,0.12);color:#6ee7b7;border:1px solid rgba(16,185,129,0.35)" onclick="event.stopPropagation();openLeeBookingImport('${bkSafe}')" title="Open the live Lee booking page, then click the Lee bookmarklet to merge case #s and charges onto this record">🔖 Import booking</button>` : ''}
+            <button class="btn-detail" onclick="event.stopPropagation(); if('${detailUrlSafe}') window.open('${detailUrlSafe}','_blank'); else toast('No source booking URL on this record','error')" title="Open source county booking page">🔗 Source</button>
+            <button class="btn-track-lead" id="trackBtn_${bkEscD}" onclick="SLProspective.trackLead('${bkSafe}','${nameSafe}','${countySafe}',${bond},'${chargesSafe}',${l.lead_score || 0},'${_escDefHtml(l.lead_status || '')}')" title="Add to outreach pipeline">☘️ Track</button>
+            <button class="btn-lifecycle" onclick="SLLifecycle&&SLLifecycle.open('${bkSafe}',{defendantName:'${nameSafe}'})" title="Full bond lifecycle timeline">☘️ Life</button>
+            <button class="btn-detail" style="background:rgba(239,68,68,.16);color:#fca5a5;border:1px solid rgba(239,68,68,.38)"
+              onclick="event.stopPropagation();SLAdminHygiene&&SLAdminHygiene.deleteFromCard('${bkEscD}','${nameSafe}','${countySafe}','${stateRaw}')"
+              title="Superadmin: permanently delete this lead and related records">🗑️</button>
+          </div>
+        </div>
       </div>`;
-    }).join('') || '<div class="loading">No defendants found</div>';
+    }).join('') || `<div class="def-empty-state">
+      <div class="def-empty-title">No defendants match these filters</div>
+      <div class="def-empty-sub">Try switching to <strong>All Valid</strong>, lowering the minimum bond, or clearing county/state filters.</div>
+      <button type="button" class="preset-btn" style="margin-top:10px" onclick="applySavedView('all')">Show All Valid Defendants</button>
+    </div>`;
 
     // Defendant pagination
     document.getElementById('defPagination').innerHTML = `<button ${SL_STATE.defPage<=1?'disabled':''} onclick="goDefPage(${SL_STATE.defPage-1})">← Prev</button><span>Page ${SL_STATE.defPage} of ${pages}</span><button ${SL_STATE.defPage>=pages?'disabled':''} onclick="goDefPage(${SL_STATE.defPage+1})">Next →</button>`;
-
-    // Hydrate ID photo slots after paint
-    leads.forEach(l => {
-      if (l.booking_number && typeof window.loadDefendantIdPhotos === 'function') {
-        window.loadDefendantIdPhotos(l.booking_number);
-      } else if (l.booking_number) {
-        _loadDefIdPhotosInline(l.booking_number);
-      }
-    });
   } catch(e) { console.error('loadDefendants error:', e); }
 }
 
@@ -2983,7 +3298,7 @@ window.SL = { toggleTheme, switchTab, toggleNavGroup, restoreNavGroups, toggleCo
   buildDefCountyOptions, updateDefCountyLabel,
   applyPreset, setDays, setBond, setDefBond, sortBy, debounceSearch, debounceDefSearch, applyFilters,
   goPage, goDefPage, openBondModal, openWriteBond, openDefendantWritePrint, hydrateDefendantPacket, selectSurety, closeModal, submitBond, exportCSV, copyToSlack,
-  clearAll, refresh, toast, loadDefendants, downloadBond, downloadAllBonds, printAppearanceBondPackage, registerActiveBond,
+  clearAll, refresh, toast, loadDefendants, applySavedView, toggleDefIdDrawer, downloadBond, downloadAllBonds, printAppearanceBondPackage, registerActiveBond,
   sendOutreach, loadOutreachHistory, checkBBStatus, updateCustody, updateBondAmount,
   onWriteBondAmountChange, saveWriteBondAmount, refreshDefendantFromSource,
   applyPoaClerkLock, markClerkBondPosted,
