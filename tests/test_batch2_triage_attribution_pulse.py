@@ -350,7 +350,11 @@ def test_public_county_pulse_suppresses_small_counts_and_rejects_unknown():
     assert data["bond_range"] is None
     assert data["office_phone"] == "(239) 332-2245"
     assert unknown.status_code == 404
-    assert queries and queries[0]["state"] == "FL"
+    assert queries and "$or" in queries[0]
+    fl_or = queries[0]["$or"]
+    assert any("FL" in (clause.get("state") or {}).get("$in", []) for clause in fl_or if isinstance(clause.get("state"), dict))
+    assert {"state": {"$exists": False}} in fl_or
+    assert all("GA" not in str(clause) and "SC" not in str(clause) for clause in fl_or)
     assert collier_data["bookings_24h"] == 10
     assert collier_data["bookings_7d"] == 10
     assert collier_data["bond_range"]["sample_at_least"] == 10

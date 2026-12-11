@@ -99,8 +99,9 @@
       .join('');
 
     const outboxItems = Array.isArray(b.outbox?.items) ? b.outbox.items : [];
-    const hasReplayable = outboxItems.length > 0;
-    const rowsHtml = hasReplayable
+    const isSubAgent = Boolean(window.SL_RBAC && SL_RBAC.loaded && SL_RBAC.isSubAgent);
+    const hasReplayable = outboxItems.length > 0 && !isSubAgent;
+    const rowsHtml = outboxItems.length
       ? outboxItems
           .map(
             (it) => `
@@ -113,7 +114,11 @@
                 ${esc(it.status)} (try ${it.attempts})${it.last_error ? ` — ${esc(it.last_error)}` : ''}
               </div>
             </div>
-            <button type="button" onclick="SLEcoHealth.replayOne('${esc(it.intake_id)}')" style="min-height:34px;padding:4px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.45);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0">Replay</button>
+            ${
+              !isSubAgent
+                ? `<button type="button" onclick="SLEcoHealth.replayOne('${esc(it.intake_id)}')" style="min-height:34px;padding:4px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.45);background:rgba(56,189,248,0.14);color:#7dd3fc;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0">Replay</button>`
+                : ''
+            }
           </div>`
           )
           .join('')
@@ -185,6 +190,9 @@
         body: JSON.stringify(payload || {}),
       });
       const data = await r.json().catch(() => ({}));
+      if (r.status === 403) {
+        throw new Error('God-Admin access required to replay outbox deliveries');
+      }
       if (!r.ok || data.success === false) {
         throw new Error(data.error || `HTTP ${r.status}`);
       }

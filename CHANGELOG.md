@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased] — 2026-12-11 (County Pulse FL Legacy State Filter, Asset Stamping Cache & Triage/Replay UI Polish)
+
+### Fixed
+- **Public County Pulse FL query (`dashboard/routers/public_county_pulse.py`):** Replaced strict `"state": "FL"` filter (which dropped ~95% of legacy FL arrest rows that omit `state` or store `""`/`None`/`"Florida"`) with the canonical FL filter from `dashboard/routers/stats.py`, restoring live 24h/7d booking counts and bond ranges across all Florida counties while still excluding same-name non-FL counties (`GA`, `SC`, `NC`).
+- **Asset stamping HTML cache (`dashboard/services/asset_stamping.py`):** Replaced unused `_RENDER_CACHE` with `_RAW_HTML_CACHE` keyed by `(mtime_ns, size)` so `render_stamped_index` avoids re-reading `index.html` from disk on every `/` hit while still picking up JS/CSS edits immediately.
+- **Triage & Outbox UI handling (`dashboard/sl-triage.js`, `dashboard/sl-ecosystem-health.js`):** Gracefully handle `409 already_claimed` (with claiming agent name + auto-refresh) and `403` RBAC responses from PR #366, and hide admin-only outbox replay controls for sub-agents.
+
 ## [Unreleased] — 2026-12-10 (Harden today's CRM, voice, and public pulse)
 
 ### Fixed

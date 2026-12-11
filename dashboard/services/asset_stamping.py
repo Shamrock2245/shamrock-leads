@@ -24,8 +24,8 @@ _ASSET_ATTR_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Cache: (index_path_str, mtime_ns, size) -> stamped HTML string
-_RENDER_CACHE: Dict[str, Tuple[int, int, str]] = {}
+# Cache: index_path_str -> (mtime_ns, size, raw_html)
+_RAW_HTML_CACHE: Dict[str, Tuple[int, int, str]] = {}
 # Cache: (asset_path_str, mtime_ns, size) -> 10-char sha256 hex digest
 _HASH_CACHE: Dict[str, Tuple[int, int, str]] = {}
 
@@ -92,12 +92,17 @@ def stamp_html_assets(html: str, asset_dir: Path) -> str:
 def render_stamped_index(dashboard_dir: Path, filename: str = "index.html") -> str:
     """Read and stamp ``dashboard/index.html`` with lightweight mtime-keyed caching.
 
-    Checks both index.html and referenced local asset hashes so edits to either
+    Caches raw HTML by ``(mtime_ns, size)`` to avoid re-reading ~350KB on every
+    request, while re-checking mtime-cached local asset hashes so edits to either
     HTML or any JS/CSS file take effect immediately without restarting.
     """
     index_path = Path(dashboard_dir) / filename
     st = index_path.stat()
-    raw_html = index_path.read_text(encoding="utf-8")
-    stamped = stamp_html_assets(raw_html, Path(dashboard_dir))
-    _RENDER_CACHE[str(index_path)] = (st.st_mtime_ns, st.st_size, stamped)
-    return stamped
+    key = str(index_path)
+    cached = _RAW_HTML_CACHE.get(key)
+    if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        raw_html = cached[2]
+    else:
+        raw_html = index_path.read_text(encoding="utf-8")
+        _RAW_HTML_CACHE[key] = (st.st_mtime_ns, st.st_size, raw_html)
+    return stamp_html_assets(raw_html, Path(dashboard_dir))

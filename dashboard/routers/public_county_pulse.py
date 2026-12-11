@@ -156,9 +156,16 @@ async def _compute_county_pulse(county_raw: str) -> dict[str, Any] | None:
 
     try:
         arrests = get_collection("arrests")
+        # Legacy FL arrest records frequently omit "state" (or store ""/None/"Florida"),
+        # while non-FL counties (e.g. Lee GA, Lee SC, Charlotte NC) explicitly set "state".
         rows = await arrests.find(
             {
-                "state": "FL",
+                "$or": [
+                    {"state": {"$in": ["FL", "fl", "Florida", "FLORIDA"]}},
+                    {"state": None},
+                    {"state": ""},
+                    {"state": {"$exists": False}},
+                ],
                 "county": {"$regex": f"^{re.escape(county_display)}$", "$options": "i"},
                 "scraped_at": {"$gte": since_7d.isoformat()},
             },

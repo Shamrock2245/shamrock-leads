@@ -142,6 +142,16 @@
         body: JSON.stringify({ action }),
       });
       const data = await r.json().catch(() => ({}));
+      if (r.status === 409 && data.error === 'already_claimed') {
+        const who = data.claimed_by || 'another bondsman';
+        toast(`Already claimed by ${who} — refreshing queue`, 'warn');
+        await load();
+        return;
+      }
+      if (r.status === 403) {
+        toast('Only the claiming agent or a God-Admin can release this lead', 'error');
+        return;
+      }
       if (!r.ok || !data.success) throw new Error(data.error || `HTTP ${r.status}`);
       toast(action === 'unclaim' ? 'Lead released back to queue' : `Claimed ${intakeId}`, 'ok');
       await load();
